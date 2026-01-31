@@ -1,0 +1,227 @@
+@page "/inventory"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Helpers
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+<PageTitle>Inventory</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-2">Finished Goods Inventory</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">Parts on the shelf ready to ship. Tracks on-hand, allocated, and available quantities.</MudText>
+
+@* Per-tool summary *@
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudText Typo="Typo.h6" Class="mb-2">Inventory Summary by Tool</MudText>
+    <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+        <thead>
+            <tr>
+                <th>Tool Code</th>
+                <th>Description</th>
+                <th style="text-align:right">On Hand</th>
+                <th style="text-align:right">Allocated</th>
+                <th style="text-align:right">Available</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var summary in toolSummary)
+            {
+                <tr>
+                    <td>@summary.ToolCode</td>
+                    <td>@summary.Description</td>
+                    <td style="text-align:right">@summary.TotalOnHand</td>
+                    <td style="text-align:right">@summary.TotalAllocated</td>
+                    <td style="text-align:right">
+                        @if (summary.TotalAvailable <= 0)
+                        {
+                            <MudChip T="string" Color="Color.Warning" Size="Size.Small">@summary.TotalAvailable</MudChip>
+                        }
+                        else
+                        {
+                            @summary.TotalAvailable
+                        }
+                    </td>
+                </tr>
+            }
+            @if (toolSummary.Count == 0 && !loading)
+            {
+                <tr><td colspan="5" style="text-align:center">No inventory on hand</td></tr>
+            }
+        </tbody>
+    </MudSimpleTable>
+</MudPaper>
+
+@* Detail grid *@
+<MudPaper Elevation="2" Class="pa-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
+        <MudTextField T="string"
+                      Value="@searchString"
+                      Placeholder="Search by tool code..."
+                      Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search"
+                      IconSize="Size.Medium"
+                      Class="mt-0"
+                      Immediate="true"
+                      DebounceInterval="300"
+                      ValueChanged="@((string s) => { searchString = s; FilterInventory(); })" />
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="OpenAddInventoryDialog">
+            Add Inventory
+        </MudButton>
+    </MudStack>
+
+    <MudDataGrid T="InventoryLine"
+                 Items="@filteredInventory"
+                 Dense="true"
+                 Hover="true"
+                 Loading="@loading"
+                 RowsPerPage="10">
+        <Columns>
+            <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
+            <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
+            <PropertyColumn Property="x => x.SourceWorkOrderNumber" Title="Source WO" />
+            <PropertyColumn Property="x => x.Quantity" Title="On Hand" />
+            <TemplateColumn Title="Allocated">
+                <CellTemplate>
+                    @context.Item.QuantityAllocated
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Available">
+                <CellTemplate>
+                    @if (context.Item.QuantityAvailable <= 0)
+                    {
+                        <MudChip T="string" Color="Color.Warning" Size="Size.Small">@context.Item.QuantityAvailable</MudChip>
+                    }
+                    else
+                    {
+                        @context.Item.QuantityAvailable
+                    }
+                </CellTemplate>
+            </TemplateColumn>
+            <PropertyColumn Property="x => x.InvTimestamp" Title="Received" Format="yyyy-MM-dd" />
+            <PropertyColumn Property="x => x.Notes" Title="Notes" />
+        </Columns>
+        <PagerContent>
+            <MudDataGridPager T="InventoryLine" />
+        </PagerContent>
+    </MudDataGrid>
+</MudPaper>
+
+@code {
+    private List<InventoryLine> inventoryLines = new();
+    private List<InventoryLine> filteredInventory = new();
+    private List<ToolInventorySummary> toolSummary = new();
+    private bool loading = true;
+    private string searchString = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadInventory();
+    }
+
+    private async Task LoadInventory()
+    {
+        loading = true;
+        try
+        {
+            inventoryLines = await DbContext.InventoryLines
+                .Include(il => il.Tool)
+                .OrderByDescending(il => il.InvTimestamp)
+                .ToListAsync();
+
+            await KanbanCalculator.HydrateInventoryLines(DbContext, inventoryLines);
+
+            toolSummary = inventoryLines
+                .GroupBy(il => new { il.Tool.ToolCode, il.Tool.Description })
+                .Select(g => new ToolInventorySummary
+                {
+                    ToolCode = g.Key.ToolCode,
+                    Description = g.Key.Description,
+                    TotalOnHand = g.Sum(x => x.Quantity),
+                    TotalAllocated = g.Sum(x => x.QuantityAllocated),
+                    TotalAvailable = g.Sum(x => x.QuantityAvailable)
+                })
+                .OrderBy(s => s.ToolCode)
+                .ToList();
+
+            FilterInventory();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading inventory: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void FilterInventory()
+    {
+        if (string.IsNullOrWhiteSpace(searchString))
+        {
+            filteredInventory = inventoryLines;
+        }
+        else
+        {
+            var search = searchString.ToLower();
+            filteredInventory = inventoryLines
+                .Where(il =>
+                    (il.Tool?.ToolCode?.ToLower().Contains(search) ?? false) ||
+                    (il.SourceWorkOrderNumber?.ToLower().Contains(search) ?? false))
+                .ToList();
+        }
+    }
+
+    private async Task OpenAddInventoryDialog()
+    {
+        var parameters = new DialogParameters
+        {
+            ["InventoryLine"] = new InventoryLine
+            {
+                SourceWorkOrderNumber = "INV",
+                Quantity = 1
+            }
+        };
+
+        var options = new DialogOptions
+        {
+            CloseOnEscapeKey = true,
+            MaxWidth = MaxWidth.Medium,
+            FullWidth = true
+        };
+
+        var dialog = await DialogService.ShowAsync<Dialogs.InventoryDialog>("Add Inventory", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is InventoryLine newInv)
+        {
+            try
+            {
+                DbContext.InventoryLines.Add(newInv);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add("Inventory added!", Severity.Success);
+                await LoadInventory();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error adding inventory: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private class ToolInventorySummary
+    {
+        public string ToolCode { get; set; } = "";
+        public string Description { get; set; } = "";
+        public int TotalOnHand { get; set; }
+        public int TotalAllocated { get; set; }
+        public int TotalAvailable { get; set; }
+    }
+}

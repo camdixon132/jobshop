@@ -1,0 +1,659 @@
+using ClosedXML.Excel;
+using CncJobShop.Domain.Entities;
+using CncJobShop.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace CncJobShop.Web.Services
+{
+    public class ExcelImportService
+    {
+        private readonly ApplicationDbContext _db;
+        private readonly List<string> _log = new();
+
+        public IReadOnlyList<string> Log => _log;
+
+        public ExcelImportService(ApplicationDbContext db)
+        {
+            _db = db;
+        }
+
+        public async Task<bool> ImportFromExcel(string filePath)
+        {
+            try
+            {
+                using var workbook = new XLWorkbook(filePath);
+
+                // Clear existing data in reverse FK order
+                _log.Add("Clearing existing data...");
+                _db.MilkRunItems.RemoveRange(_db.MilkRunItems);
+                _db.WOFlowEvents.RemoveRange(_db.WOFlowEvents);
+                _db.Allocations.RemoveRange(_db.Allocations);
+                _db.InventoryLines.RemoveRange(_db.InventoryLines);
+                _db.ReleaseLineItems.RemoveRange(_db.ReleaseLineItems);
+                _db.WorkOrders.RemoveRange(_db.WorkOrders);
+                _db.Releases.RemoveRange(_db.Releases);
+                _db.PurchaseOrders.RemoveRange(_db.PurchaseOrders);
+                _db.Tools.RemoveRange(_db.Tools);
+                await _db.SaveChangesAsync();
+                _log.Add("Cleared all existing data.");
+
+                // Step 1: Import Tools
+                var toolLookup = await ImportTools(workbook);
+
+                // Step 2: Import Purchase Orders (from unique QB Job numbers)
+                var poLookup = await ImportPurchaseOrders(workbook);
+
+                // Step 3: Import Releases and Line Items
+                var (releaseLookup, lineItemLookup) = await ImportReleases(workbook, poLookup, toolLookup);
+
+                // Step 4: Import Work Orders (active + archived)
+                var woLookup = await ImportWorkOrders(workbook, toolLookup);
+
+                // Step 5: Import Allocations
+                await ImportAllocations(workbook, lineItemLookup, woLookup, toolLookup);
+
+                // Step 6: Import WOFlow Events
+                await ImportWOFlowEvents(workbook, toolLookup, releaseLookup, woLookup);
+
+                // Step 7: Import Inventory
+                await ImportInventory(workbook, toolLookup);
+
+                _log.Add("Import complete!");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _log.Add($"IMPORT FAILED: {ex.Message}");
+                _log.Add(ex.StackTrace ?? "");
+                return false;
+            }
+        }
+
+        private async Task<Dictionary<string, Tool>> ImportTools(XLWorkbook workbook)
+        {
+            var ws = workbook.Worksheet("Tool Master");
+            var lookup = new Dictionary<string, Tool>(StringComparer.OrdinalIgnoreCase);
+            int count = 0;
+
+            foreach (var row in ws.RowsUsed().Skip(1)) // Skip header
+            {
+                var toolCode = row.Cell(1).GetString().Trim();
+                if (string.IsNullOrEmpty(toolCode)) continue;
+                if (lookup.ContainsKey(toolCode))
+                {
+                    _log.Add($"WARNING: Duplicate tool '{toolCode}', skipping duplicate row.");
+                    continue;
+                }
+
+                var description = row.Cell(2).GetString().Trim();
+                var kanbanClass = row.Cell(3).GetString().Trim();
+                var jobNumber = row.Cell(4).GetString().Trim();
+                var minPolicy = row.Cell(5).GetString().Trim();
+                var maxStr = row.Cell(6).GetString().Trim();
+                var status = row.Cell(12).GetString().Trim();
+                var qbJob = row.Cell(15).GetString().Trim();
+
+                int maxStock = 0;
+                if (int.TryParse(maxStr, out int parsed))
+                    maxStock = parsed;
+
+                // Use JobNumber from column D, fallback to QB Job
+                if (string.IsNullOrEmpty(jobNumber))
+                    jobNumber = qbJob;
+
+                var tool = new Tool
+                {
+                    ToolCode = toolCode,
+                    Description = description,
+                    KanbanCardClass = string.IsNullOrEmpty(kanbanClass) ? null : kanbanClass,
+                    JobNumber = string.IsNullOrEmpty(jobNumber) ? null : jobNumber,
+                    QbJobNumber = string.IsNullOrEmpty(qbJob) ? null : qbJob,
+                    MinStockPolicy = string.IsNullOrEmpty(minPolicy) ? "0" : minPolicy,
+                    MaxStock = maxStock,
+                    IsActive = !status.Equals("inactive", StringComparison.OrdinalIgnoreCase)
+                };
+
+                _db.Tools.Add(tool);
+                lookup[toolCode] = tool;
+                count++;
+            }
+
+            await _db.SaveChangesAsync();
+            _log.Add($"Imported {count} tools.");
+            return lookup;
+        }
+
+        private async Task<Dictionary<string, PurchaseOrder>> ImportPurchaseOrders(XLWorkbook workbook)
+        {
+            // Collect unique QB Job numbers from Releases and Work Orders sheets
+            var jobNumbers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (workbook.TryGetWorksheet("Releases", out var relWs))
+            {
+                foreach (var row in relWs.RowsUsed().Skip(1))
+                {
+                    var job = row.Cell(3).GetString().Trim(); // QB Job #
+                    if (!string.IsNullOrEmpty(job))
+                        jobNumbers.Add(job);
+                }
+            }
+
+            if (workbook.TryGetWorksheet("Work Orders", out var woWs))
+            {
+                foreach (var row in woWs.RowsUsed().Skip(1))
+                {
+                    var job = row.Cell(16).GetString().Trim(); // QB Job #
+                    if (!string.IsNullOrEmpty(job))
+                        jobNumbers.Add(job);
+                }
+            }
+
+            var lookup = new Dictionary<string, PurchaseOrder>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var jobNum in jobNumbers.OrderBy(j => j))
+            {
+                var po = new PurchaseOrder
+                {
+                    PoNumber = jobNum,
+                    CustomerName = "GKN Automotive",
+                    ValidFrom = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                    ValidUntil = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc),
+                    Status = "ACTIVE",
+                    Notes = $"QB Job #{jobNum}",
+                    CreatedDate = DateTime.UtcNow
+                };
+                _db.PurchaseOrders.Add(po);
+                lookup[jobNum] = po;
+            }
+
+            await _db.SaveChangesAsync();
+            _log.Add($"Imported {lookup.Count} purchase orders (QB Jobs: {string.Join(", ", jobNumbers.OrderBy(j => j))}).");
+            return lookup;
+        }
+
+        private async Task<(Dictionary<string, Release>, Dictionary<string, ReleaseLineItem>)> ImportReleases(
+            XLWorkbook workbook,
+            Dictionary<string, PurchaseOrder> poLookup,
+            Dictionary<string, Tool> toolLookup)
+        {
+            var releaseLookup = new Dictionary<string, Release>(StringComparer.OrdinalIgnoreCase);
+            var lineItemLookup = new Dictionary<string, ReleaseLineItem>(StringComparer.OrdinalIgnoreCase);
+
+            if (!workbook.TryGetWorksheet("Releases", out var ws))
+            {
+                _log.Add("WARNING: No 'Releases' sheet found.");
+                return (releaseLookup, lineItemLookup);
+            }
+
+            // First pass: group rows by Release ID to create Release records
+            var releaseGroups = new Dictionary<string, List<IXLRow>>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var row in ws.RowsUsed().Skip(1))
+            {
+                var releaseId = row.Cell(1).GetString().Trim();
+                if (string.IsNullOrEmpty(releaseId)) continue;
+
+                if (!releaseGroups.ContainsKey(releaseId))
+                    releaseGroups[releaseId] = new List<IXLRow>();
+                releaseGroups[releaseId].Add(row);
+            }
+
+            // Create Release records
+            foreach (var (releaseId, rows) in releaseGroups)
+            {
+                var firstRow = rows[0];
+                var qbJob = firstRow.Cell(3).GetString().Trim();
+                var releaseDateVal = firstRow.Cell(2).Value;
+                var dueDateVal = firstRow.Cell(6).Value;
+
+                DateTime releaseDate = ParseDate(releaseDateVal) ?? DateTime.UtcNow;
+                DateTime dueDate = ParseDate(dueDateVal) ?? releaseDate.AddDays(56);
+
+                if (!poLookup.TryGetValue(qbJob, out var po))
+                {
+                    _log.Add($"WARNING: QB Job '{qbJob}' not found for release {releaseId}, skipping.");
+                    continue;
+                }
+
+                // Determine overall status from line items
+                var statuses = rows.Select(r => r.Cell(9).GetString().Trim()).ToList();
+                string releaseStatus;
+                if (statuses.All(s => s.Equals("Shipped", StringComparison.OrdinalIgnoreCase)))
+                    releaseStatus = "FULFILLED";
+                else if (statuses.Any(s => s.Equals("Shipped", StringComparison.OrdinalIgnoreCase)))
+                    releaseStatus = "PARTIAL";
+                else
+                    releaseStatus = "OPEN";
+
+                var release = new Release
+                {
+                    PurchaseOrderId = po.Id,
+                    ReleaseNumber = releaseId,
+                    ReleaseDate = DateTime.SpecifyKind(releaseDate, DateTimeKind.Utc),
+                    DueDate = DateTime.SpecifyKind(dueDate, DateTimeKind.Utc),
+                    Status = releaseStatus,
+                    CreatedDate = DateTime.SpecifyKind(releaseDate, DateTimeKind.Utc)
+                };
+
+                _db.Releases.Add(release);
+                releaseLookup[releaseId] = release;
+            }
+
+            await _db.SaveChangesAsync();
+
+            // Create ReleaseLineItems
+            int lineCount = 0;
+            foreach (var (releaseId, rows) in releaseGroups)
+            {
+                if (!releaseLookup.TryGetValue(releaseId, out var release))
+                    continue;
+
+                foreach (var row in rows)
+                {
+                    var toolCode = row.Cell(4).GetString().Trim();
+                    var qtyStr = row.Cell(5).GetString().Trim();
+
+                    if (!toolLookup.TryGetValue(toolCode, out var tool))
+                    {
+                        _log.Add($"WARNING: Tool '{toolCode}' not found for release {releaseId}, skipping line.");
+                        continue;
+                    }
+
+                    int qty = 0;
+                    int.TryParse(qtyStr, out qty);
+
+                    var lineItem = new ReleaseLineItem
+                    {
+                        ReleaseId = release.Id,
+                        ToolId = tool.Id,
+                        QuantityOrdered = qty,
+                        CreatedDate = release.CreatedDate
+                    };
+
+                    _db.ReleaseLineItems.Add(lineItem);
+
+                    // Key for allocation lookup: "ReleaseID|ToolCode"
+                    var relToolKey = $"{releaseId}|{toolCode}";
+                    lineItemLookup[relToolKey] = lineItem;
+                    lineCount++;
+                }
+            }
+
+            await _db.SaveChangesAsync();
+            _log.Add($"Imported {releaseLookup.Count} releases with {lineCount} line items.");
+            return (releaseLookup, lineItemLookup);
+        }
+
+        private async Task<Dictionary<string, WorkOrder>> ImportWorkOrders(
+            XLWorkbook workbook,
+            Dictionary<string, Tool> toolLookup)
+        {
+            var woLookup = new Dictionary<string, WorkOrder>(StringComparer.OrdinalIgnoreCase);
+            int count = 0;
+
+            // Import active work orders
+            // Columns: 1=WO Parent, 2=Line#, 3=WO, 4=Tool, 5=WO Qty, 6=Status,
+            //          7=Order Type, 8-12=calculated, 13=WO Date, 14=Due Date,
+            //          15=Alt.#, 16=QB Job#, 17=Stage, 18=Stage Date, 19=Done Date
+            if (workbook.TryGetWorksheet("Work Orders", out var ws))
+            {
+                foreach (var row in ws.RowsUsed().Skip(1))
+                {
+                    var woNumber = row.Cell(3).GetString().Trim();
+                    var toolCode = row.Cell(4).GetString().Trim();
+                    if (string.IsNullOrEmpty(woNumber) || string.IsNullOrEmpty(toolCode)) continue;
+
+                    if (!toolLookup.TryGetValue(toolCode, out var tool))
+                    {
+                        _log.Add($"WARNING: Tool '{toolCode}' not found for WO {woNumber}, skipping.");
+                        continue;
+                    }
+
+                    var woParent = row.Cell(1).GetString().Trim();
+                    var lineNumStr = row.Cell(2).GetString().Trim();
+                    var qtyStr = row.Cell(5).GetString().Trim();
+                    var status = row.Cell(6).GetString().Trim();
+                    var orderType = row.Cell(7).GetString().Trim();
+                    var woDateVal = row.Cell(13).Value;
+                    var dueDateVal = row.Cell(14).Value;
+                    var altNumber = row.Cell(15).GetString().Trim();
+                    var qbJob = row.Cell(16).GetString().Trim();
+                    var stage = row.Cell(17).GetString().Trim();
+                    var stageDateVal = row.Cell(18).Value;
+                    var doneDateVal = row.Cell(19).Value;
+
+                    int qty = 0;
+                    int.TryParse(qtyStr, out qty);
+                    int? lineNum = int.TryParse(lineNumStr, out int ln) ? ln : null;
+
+                    DateTime woDate = ParseDate(woDateVal) ?? DateTime.UtcNow;
+                    DateTime? dueDate = ParseDate(dueDateVal);
+                    DateTime? stageDate = ParseDate(stageDateVal);
+                    DateTime? doneDate = ParseDate(doneDateVal);
+
+                    var wo = new WorkOrder
+                    {
+                        WorkOrderNumber = woNumber,
+                        ToolId = tool.Id,
+                        QuantityPlanned = qty,
+                        CreatedDate = DateTime.SpecifyKind(woDate, DateTimeKind.Utc),
+                        Status = MapWoStatus(status),
+                        WoParent = string.IsNullOrEmpty(woParent) ? null : woParent,
+                        LineNumber = lineNum,
+                        OrderType = string.IsNullOrEmpty(orderType) ? null : orderType,
+                        DueDate = dueDate.HasValue ? DateTime.SpecifyKind(dueDate.Value, DateTimeKind.Utc) : null,
+                        AltNumber = string.IsNullOrEmpty(altNumber) ? null : altNumber,
+                        QbJobNumber = string.IsNullOrEmpty(qbJob) ? null : qbJob,
+                        Stage = string.IsNullOrEmpty(stage) ? null : stage,
+                        StageDate = stageDate.HasValue ? DateTime.SpecifyKind(stageDate.Value, DateTimeKind.Utc) : null,
+                        DoneDate = doneDate.HasValue ? DateTime.SpecifyKind(doneDate.Value, DateTimeKind.Utc) : null
+                    };
+
+                    _db.WorkOrders.Add(wo);
+                    woLookup[woNumber] = wo;
+                    count++;
+                }
+            }
+
+            // Import archived work orders
+            // Columns: 1=WO Parent, 2=Line#, 3=WO, 4=Tool, 5=WO Qty, 6=Status,
+            //          7=Order Type, 8-10=calculated, 11=WO Date, 12=Due Date,
+            //          13=Alt.#, 14=QB Job#, 15=calculated, 16=Stage, 17=Stage Date,
+            //          18=Stage Notes, 19=Outside Vendor, 20=Done Disposition, 21=Done Date
+            if (workbook.TryGetWorksheet("Work Orders_Archive", out var archWs))
+            {
+                foreach (var row in archWs.RowsUsed().Skip(1))
+                {
+                    var woNumber = row.Cell(3).GetString().Trim();
+                    var toolCode = row.Cell(4).GetString().Trim();
+                    if (string.IsNullOrEmpty(woNumber) || string.IsNullOrEmpty(toolCode)) continue;
+                    if (woLookup.ContainsKey(woNumber)) continue;
+
+                    if (!toolLookup.TryGetValue(toolCode, out var tool))
+                    {
+                        _log.Add($"WARNING: Tool '{toolCode}' not found for archived WO {woNumber}, skipping.");
+                        continue;
+                    }
+
+                    var woParent = row.Cell(1).GetString().Trim();
+                    var lineNumStr = row.Cell(2).GetString().Trim();
+                    var qtyStr = row.Cell(5).GetString().Trim();
+                    var status = row.Cell(6).GetString().Trim();
+                    var orderType = row.Cell(7).GetString().Trim();
+                    var woDateVal = row.Cell(11).Value;
+                    var dueDateVal = row.Cell(12).Value;
+                    var altNumber = row.Cell(13).GetString().Trim();
+                    var qbJob = row.Cell(14).GetString().Trim();
+                    var stage = row.Cell(16).GetString().Trim();
+                    var stageDateVal = row.Cell(17).Value;
+                    var stageNotes = row.Cell(18).GetString().Trim();
+                    var outsideVendor = row.Cell(19).GetString().Trim();
+                    var doneDisposition = row.Cell(20).GetString().Trim();
+                    var doneDateVal = row.Cell(21).Value;
+
+                    int qty = 0;
+                    int.TryParse(qtyStr, out qty);
+                    int? lineNum = int.TryParse(lineNumStr, out int ln) ? ln : null;
+
+                    DateTime woDate = ParseDate(woDateVal) ?? DateTime.UtcNow;
+                    DateTime? dueDate = ParseDate(dueDateVal);
+                    DateTime? stageDate = ParseDate(stageDateVal);
+                    DateTime? doneDate = ParseDate(doneDateVal);
+
+                    var wo = new WorkOrder
+                    {
+                        WorkOrderNumber = woNumber,
+                        ToolId = tool.Id,
+                        QuantityPlanned = qty,
+                        CreatedDate = DateTime.SpecifyKind(woDate, DateTimeKind.Utc),
+                        Status = "COMPLETED",
+                        WoParent = string.IsNullOrEmpty(woParent) ? null : woParent,
+                        LineNumber = lineNum,
+                        OrderType = string.IsNullOrEmpty(orderType) ? null : orderType,
+                        DueDate = dueDate.HasValue ? DateTime.SpecifyKind(dueDate.Value, DateTimeKind.Utc) : null,
+                        AltNumber = string.IsNullOrEmpty(altNumber) ? null : altNumber,
+                        QbJobNumber = string.IsNullOrEmpty(qbJob) ? null : qbJob,
+                        Stage = string.IsNullOrEmpty(stage) ? null : stage,
+                        StageDate = stageDate.HasValue ? DateTime.SpecifyKind(stageDate.Value, DateTimeKind.Utc) : null,
+                        StageNotes = string.IsNullOrEmpty(stageNotes) ? null : stageNotes,
+                        OutsideVendor = string.IsNullOrEmpty(outsideVendor) ? null : outsideVendor,
+                        DoneDisposition = string.IsNullOrEmpty(doneDisposition) ? null : doneDisposition,
+                        DoneDate = doneDate.HasValue ? DateTime.SpecifyKind(doneDate.Value, DateTimeKind.Utc) : null,
+                        Notes = "Archived"
+                    };
+
+                    _db.WorkOrders.Add(wo);
+                    woLookup[woNumber] = wo;
+                    count++;
+                }
+            }
+
+            await _db.SaveChangesAsync();
+            _log.Add($"Imported {count} work orders ({woLookup.Count} unique).");
+            return woLookup;
+        }
+
+        private async Task ImportAllocations(
+            XLWorkbook workbook,
+            Dictionary<string, ReleaseLineItem> lineItemLookup,
+            Dictionary<string, WorkOrder> woLookup,
+            Dictionary<string, Tool> toolLookup)
+        {
+            if (!workbook.TryGetWorksheet("Allocations", out var ws))
+            {
+                _log.Add("WARNING: No 'Allocations' sheet found.");
+                return;
+            }
+
+            int count = 0;
+            foreach (var row in ws.RowsUsed().Skip(1))
+            {
+                var releaseId = row.Cell(1).GetString().Trim();
+                var woNumber = row.Cell(2).GetString().Trim();
+                var toolCode = row.Cell(3).GetString().Trim();
+                var qtyStr = row.Cell(4).GetString().Trim();
+                var allocDateVal = row.Cell(5).Value;
+                var notes = row.Cell(6).GetString().Trim();
+
+                if (string.IsNullOrEmpty(releaseId) || string.IsNullOrEmpty(toolCode)) continue;
+
+                int qty = 0;
+                if (!int.TryParse(qtyStr, out qty) || qty == 0) continue;
+
+                // Find the ReleaseLineItem by RelToolKey
+                var relToolKey = $"{releaseId}|{toolCode}";
+                if (!lineItemLookup.TryGetValue(relToolKey, out var lineItem))
+                {
+                    _log.Add($"WARNING: Release line '{relToolKey}' not found for allocation, skipping.");
+                    continue;
+                }
+
+                if (!toolLookup.TryGetValue(toolCode, out var tool))
+                    continue;
+
+                DateTime allocDate = ParseDate(allocDateVal) ?? DateTime.UtcNow;
+
+                // Determine source type from notes
+                bool isInventory = notes.Contains("INV", StringComparison.OrdinalIgnoreCase);
+                string sourceType = isInventory ? "INVENTORY" : "WIP";
+                string allocWoNumber = isInventory ? "INV" : woNumber;
+
+                var allocation = new Allocation
+                {
+                    ReleaseLineItemId = lineItem.Id,
+                    ToolId = tool.Id,
+                    WorkOrderNumber = allocWoNumber,
+                    SourceType = sourceType,
+                    Quantity = qty,
+                    AllocatedDate = DateTime.SpecifyKind(allocDate, DateTimeKind.Utc),
+                    Notes = notes
+                };
+
+                // Link to WorkOrder if WIP
+                if (sourceType == "WIP" && woLookup.TryGetValue(woNumber, out var wo))
+                {
+                    allocation.WorkOrderId = wo.Id;
+                }
+
+                _db.Allocations.Add(allocation);
+                count++;
+            }
+
+            await _db.SaveChangesAsync();
+            _log.Add($"Imported {count} allocations.");
+        }
+
+        private async Task ImportWOFlowEvents(
+            XLWorkbook workbook,
+            Dictionary<string, Tool> toolLookup,
+            Dictionary<string, Release> releaseLookup,
+            Dictionary<string, WorkOrder> woLookup)
+        {
+            if (!workbook.TryGetWorksheet("WOFlow", out var ws))
+            {
+                _log.Add("WARNING: No 'WOFlow' sheet found.");
+                return;
+            }
+
+            int count = 0;
+            foreach (var row in ws.RowsUsed().Skip(1))
+            {
+                var timestampVal = row.Cell(1).Value;
+                var userId = row.Cell(2).GetString().Trim();
+                var woNumber = row.Cell(3).GetString().Trim();
+                var toolCode = row.Cell(4).GetString().Trim();
+                var eventType = row.Cell(5).GetString().Trim();
+                var method = row.Cell(6).GetString().Trim();
+                var releaseId = row.Cell(7).GetString().Trim();
+                var qtyStr = row.Cell(8).GetString().Trim();
+                var notes = row.Cell(9).GetString().Trim();
+
+                if (string.IsNullOrEmpty(woNumber) || string.IsNullOrEmpty(toolCode)) continue;
+
+                int qty = 0;
+                if (!int.TryParse(qtyStr, out qty) || qty == 0) continue;
+
+                if (!toolLookup.TryGetValue(toolCode, out var tool)) continue;
+
+                DateTime timestamp = ParseDate(timestampVal) ?? DateTime.UtcNow;
+
+                // Map method
+                string? mappedMethod = null;
+                if (method.Contains("UPS", StringComparison.OrdinalIgnoreCase))
+                    mappedMethod = "UPS_NDA";
+                else if (method.Contains("Milk", StringComparison.OrdinalIgnoreCase))
+                    mappedMethod = "MILK_RUN";
+                else if (eventType.Equals("Inventory", StringComparison.OrdinalIgnoreCase))
+                    mappedMethod = null;
+
+                var flowEvent = new WOFlowEvent
+                {
+                    EventType = eventType,
+                    WorkOrderNumber = woNumber,
+                    ToolId = tool.Id,
+                    Quantity = qty,
+                    Method = mappedMethod,
+                    Timestamp = DateTime.SpecifyKind(timestamp, DateTimeKind.Utc),
+                    UserId = userId,
+                    Notes = notes,
+                    ReleaseNumber = string.IsNullOrEmpty(releaseId) ? null : releaseId
+                };
+
+                // Link to WorkOrder
+                if (woLookup.TryGetValue(woNumber, out var wo))
+                    flowEvent.WorkOrderId = wo.Id;
+
+                // Link to Release (for Ship events)
+                if (!string.IsNullOrEmpty(releaseId) && releaseLookup.TryGetValue(releaseId, out var release))
+                    flowEvent.ReleaseId = release.Id;
+
+                _db.WOFlowEvents.Add(flowEvent);
+                count++;
+            }
+
+            await _db.SaveChangesAsync();
+            _log.Add($"Imported {count} WOFlow events.");
+        }
+
+        private async Task ImportInventory(
+            XLWorkbook workbook,
+            Dictionary<string, Tool> toolLookup)
+        {
+            if (!workbook.TryGetWorksheet("Inventory", out var ws))
+            {
+                _log.Add("WARNING: No 'Inventory' sheet found.");
+                return;
+            }
+
+            int count = 0;
+            foreach (var row in ws.RowsUsed().Skip(1))
+            {
+                var woNumber = row.Cell(1).GetString().Trim();
+                var toolCode = row.Cell(2).GetString().Trim();
+                var qtyStr = row.Cell(3).GetString().Trim();
+                var timestampVal = row.Cell(4).Value;
+                var notes = row.Cell(5).GetString().Trim();
+
+                if (string.IsNullOrEmpty(toolCode)) continue;
+
+                int qty = 0;
+                if (!int.TryParse(qtyStr, out qty) || qty == 0) continue;
+
+                if (!toolLookup.TryGetValue(toolCode, out var tool)) continue;
+
+                DateTime timestamp = ParseDate(timestampVal) ?? DateTime.UtcNow;
+
+                var invLine = new InventoryLine
+                {
+                    ToolId = tool.Id,
+                    SourceWorkOrderNumber = string.IsNullOrEmpty(woNumber) ? "INV" : woNumber,
+                    Quantity = qty,
+                    InvTimestamp = DateTime.SpecifyKind(timestamp, DateTimeKind.Utc),
+                    Notes = notes
+                };
+
+                _db.InventoryLines.Add(invLine);
+                count++;
+            }
+
+            await _db.SaveChangesAsync();
+            _log.Add($"Imported {count} inventory lines.");
+        }
+
+        // Helper: parse various date formats from Excel cells
+        private static DateTime? ParseDate(XLCellValue value)
+        {
+            if (value.IsDateTime)
+                return value.GetDateTime();
+            if (value.IsText)
+            {
+                var text = value.GetText().Trim();
+                if (DateTime.TryParse(text, out var dt))
+                    return dt;
+            }
+            if (value.IsNumber)
+            {
+                try { return DateTime.FromOADate(value.GetNumber()); }
+                catch { return null; }
+            }
+            return null;
+        }
+
+        // Helper: map Excel WO status to domain status
+        private static string MapWoStatus(string excelStatus)
+        {
+            if (string.IsNullOrEmpty(excelStatus)) return "ACTIVE";
+
+            return excelStatus.Trim().ToLower() switch
+            {
+                "in process" => "ACTIVE",
+                "open" => "ACTIVE",
+                "closed" => "COMPLETED",
+                "completed" => "COMPLETED",
+                "cancelled" => "CANCELLED",
+                "canceled" => "CANCELLED",
+                _ => "ACTIVE"
+            };
+        }
+    }
+}

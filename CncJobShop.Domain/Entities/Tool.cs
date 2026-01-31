@@ -59,6 +59,12 @@ namespace CncJobShop.Domain.Entities
         public int MaxStock { get; set; }
 
         /// <summary>
+        /// QuickBooks Job number (e.g., "22873") - separate from JobNumber
+        /// </summary>
+        [MaxLength(50)]
+        public string? QbJobNumber { get; set; }
+
+        /// <summary>
         /// Whether this tool is currently active in the system
         /// Inactive tools won't show in most lists
         /// </summary>

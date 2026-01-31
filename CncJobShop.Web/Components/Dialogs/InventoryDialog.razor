@@ -1,0 +1,94 @@
+@using MudBlazor
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@inject ApplicationDbContext DbContext
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <DialogContent>
+        <MudForm @ref="form" @bind-IsValid="@success">
+            <MudGrid>
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="int"
+                               Label="Tool"
+                               @bind-Value="InventoryLine.ToolId"
+                               Required="true"
+                               RequiredError="Tool is required"
+                               Variant="Variant.Outlined">
+                        @foreach (var tool in tools)
+                        {
+                            <MudSelectItem Value="@tool.Id">@tool.ToolCode - @tool.Description</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudNumericField @bind-Value="InventoryLine.Quantity"
+                                     Label="Quantity"
+                                     Required="true"
+                                     Min="1"
+                                     Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="InventoryLine.SourceWorkOrderNumber"
+                                  Label="Source Work Order"
+                                  HelperText="Use 'INV' for manual/purchased stock"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="InventoryLine.Notes"
+                                  Label="Notes"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+            </MudGrid>
+        </MudForm>
+    </DialogContent>
+
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary"
+                   Variant="Variant.Filled"
+                   OnClick="Submit"
+                   Disabled="@(!success)">
+            Save
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter]
+    public InventoryLine InventoryLine { get; set; } = new();
+
+    private MudForm form = null!;
+    private bool success;
+    private List<Tool> tools = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        tools = await DbContext.Tools
+            .Where(t => t.IsActive)
+            .OrderBy(t => t.ToolCode)
+            .ToListAsync();
+    }
+
+    private async Task Submit()
+    {
+        await form.Validate();
+
+        if (form.IsValid)
+        {
+            MudDialog.Close(DialogResult.Ok(InventoryLine));
+        }
+    }
+
+    private void Cancel()
+    {
+        MudDialog.Cancel();
+    }
+}

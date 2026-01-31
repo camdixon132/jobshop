@@ -1,0 +1,140 @@
+@page "/import"
+@using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Services
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject ISnackbar Snackbar
+@inject IWebHostEnvironment Env
+@rendermode InteractiveServer
+
+<PageTitle>Import Data</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-2">Import Excel Data</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">
+    Import data from your XFileGKNAutoTracker Excel workbook into the database.
+    This will clear all existing data and replace it with the Excel contents.
+</MudText>
+
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudGrid>
+        <MudItem xs="12">
+            <MudTextField T="string"
+                          @bind-Value="filePath"
+                          Label="Excel File Path"
+                          Variant="Variant.Outlined"
+                          HelperText="Full path to XFileGKNAutoTracker1.8.xlsx" />
+        </MudItem>
+        <MudItem xs="12">
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-4">
+                This will DELETE all existing data (tools, releases, work orders, inventory, allocations, etc.)
+                and replace it with data from the Excel file.
+            </MudAlert>
+        </MudItem>
+        <MudItem xs="12">
+            <MudStack Row="true" Spacing="4">
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Primary"
+                           StartIcon="@Icons.Material.Filled.Upload"
+                           OnClick="RunImport"
+                           Disabled="@importing">
+                    @if (importing)
+                    {
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-2" />
+                        <span>Importing...</span>
+                    }
+                    else
+                    {
+                        <span>Import from Excel</span>
+                    }
+                </MudButton>
+                @if (importComplete)
+                {
+                    <MudChip T="string"
+                             Color="@(importSuccess ? Color.Success : Color.Error)"
+                             Size="Size.Medium">
+                        @(importSuccess ? "Import Successful" : "Import Failed")
+                    </MudChip>
+                }
+            </MudStack>
+        </MudItem>
+    </MudGrid>
+</MudPaper>
+
+@if (logMessages.Count > 0)
+{
+    <MudPaper Elevation="2" Class="pa-4">
+        <MudText Typo="Typo.h6" Class="mb-2">Import Log</MudText>
+        <MudPaper Outlined="true" Class="pa-3" Style="max-height: 400px; overflow-y: auto; font-family: monospace; font-size: 0.85rem; background-color: #1e1e1e; color: #d4d4d4;">
+            @foreach (var msg in logMessages)
+            {
+                <div style="@(msg.StartsWith("WARNING") ? "color: #ffcc02;" : msg.StartsWith("IMPORT FAILED") ? "color: #f44336;" : msg.Contains("Imported") ? "color: #4caf50;" : "")">
+                    @msg
+                </div>
+            }
+        </MudPaper>
+    </MudPaper>
+}
+
+@code {
+    private string filePath = "";
+    private bool importing = false;
+    private bool importComplete = false;
+    private bool importSuccess = false;
+    private List<string> logMessages = new();
+
+    protected override void OnInitialized()
+    {
+        // Default to the known file location
+        var contentRoot = Env.ContentRootPath;
+        // Go up from CncJobShop.Web to the Kanban folder
+        var kanbanRoot = Directory.GetParent(contentRoot)?.FullName ?? contentRoot;
+        var defaultPath = Path.Combine(kanbanRoot, "XFileGKNAutoTracker1.8.xlsx");
+
+        if (File.Exists(defaultPath))
+            filePath = defaultPath;
+    }
+
+    private async Task RunImport()
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            Snackbar.Add("Please enter the file path.", Severity.Warning);
+            return;
+        }
+
+        if (!File.Exists(filePath))
+        {
+            Snackbar.Add($"File not found: {filePath}", Severity.Error);
+            return;
+        }
+
+        importing = true;
+        importComplete = false;
+        logMessages.Clear();
+        StateHasChanged();
+
+        try
+        {
+            var importer = new ExcelImportService(DbContext);
+            importSuccess = await importer.ImportFromExcel(filePath);
+            logMessages = importer.Log.ToList();
+
+            if (importSuccess)
+                Snackbar.Add("Import completed successfully!", Severity.Success);
+            else
+                Snackbar.Add("Import failed. Check the log below.", Severity.Error);
+        }
+        catch (Exception ex)
+        {
+            importSuccess = false;
+            logMessages.Add($"IMPORT FAILED: {ex.Message}");
+            Snackbar.Add($"Error: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            importing = false;
+            importComplete = true;
+            StateHasChanged();
+        }
+    }
+}

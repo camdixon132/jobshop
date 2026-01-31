@@ -1,7 +1,259 @@
-﻿@page "/"
+@page "/"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Helpers
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject ISnackbar Snackbar
+@inject NavigationManager NavManager
+@rendermode InteractiveServer
 
-<PageTitle>Home</PageTitle>
+<PageTitle>Dashboard</PageTitle>
 
-<h1>Hello, world!</h1>
+<MudText Typo="Typo.h4" Class="mb-4">Dashboard</MudText>
 
-Welcome to your new app.
+@if (loading)
+{
+    <MudProgressCircular Indeterminate="true" />
+}
+else
+{
+    @* Stat Cards *@
+    <MudGrid Class="mb-4">
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Elevation="2" Class="pa-4 d-flex flex-column align-center">
+                <MudIcon Icon="@Icons.Material.Filled.Build" Size="Size.Large" Color="Color.Primary" />
+                <MudText Typo="Typo.h4" Class="mt-2">@activeToolCount</MudText>
+                <MudText Typo="Typo.body2">Active Tools</MudText>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Elevation="2" Class="pa-4 d-flex flex-column align-center">
+                <MudIcon Icon="@Icons.Material.Filled.Assignment" Size="Size.Large" Color="Color.Info" />
+                <MudText Typo="Typo.h4" Class="mt-2">@activeReleaseCount</MudText>
+                <MudText Typo="Typo.body2">Active Releases</MudText>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Elevation="2" Class="pa-4 d-flex flex-column align-center">
+                <MudIcon Icon="@Icons.Material.Filled.Engineering" Size="Size.Large" Color="Color.Warning" />
+                <MudText Typo="Typo.h4" Class="mt-2">@activeWoCount</MudText>
+                <MudText Typo="Typo.body2">WOs In Progress</MudText>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Elevation="2" Class="pa-4 d-flex flex-column align-center">
+                <MudIcon Icon="@Icons.Material.Filled.Warning" Size="Size.Large" Color="@(totalShorts > 0 ? Color.Error : Color.Success)" />
+                <MudText Typo="Typo.h4" Class="mt-2">@totalShorts</MudText>
+                <MudText Typo="Typo.body2">Total Shorts</MudText>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+
+    <MudGrid>
+        @* Low Stock Alerts *@
+        <MudItem xs="12" md="6">
+            <MudPaper Elevation="2" Class="pa-4">
+                <MudText Typo="Typo.h6" Class="mb-2">Low Stock Alerts</MudText>
+                @if (lowStockTools.Count > 0)
+                {
+                    <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+                        <thead>
+                            <tr>
+                                <th>Tool</th>
+                                <th>Description</th>
+                                <th style="text-align:right">On Hand</th>
+                                <th style="text-align:right">Min</th>
+                                <th style="text-align:right">Deficit</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in lowStockTools)
+                            {
+                                <tr>
+                                    <td>@item.ToolCode</td>
+                                    <td>@item.Description</td>
+                                    <td style="text-align:right">@item.Available</td>
+                                    <td style="text-align:right">@item.MinStock</td>
+                                    <td style="text-align:right">
+                                        <MudChip T="string" Color="Color.Error" Size="Size.Small">-@item.Deficit</MudChip>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                }
+                else
+                {
+                    <MudAlert Severity="Severity.Success" Dense="true">All stocked tools are above minimum levels.</MudAlert>
+                }
+            </MudPaper>
+        </MudItem>
+
+        @* Release Status *@
+        <MudItem xs="12" md="6">
+            <MudPaper Elevation="2" Class="pa-4">
+                <MudText Typo="Typo.h6" Class="mb-2">Release Status</MudText>
+                <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+                    <thead>
+                        <tr>
+                            <th>Status</th>
+                            <th style="text-align:right">Count</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td><MudChip T="string" Color="Color.Info" Size="Size.Small">OPEN</MudChip></td>
+                            <td style="text-align:right">@openCount</td>
+                        </tr>
+                        <tr>
+                            <td><MudChip T="string" Color="Color.Warning" Size="Size.Small">PARTIAL</MudChip></td>
+                            <td style="text-align:right">@partialCount</td>
+                        </tr>
+                        <tr>
+                            <td><MudChip T="string" Color="Color.Success" Size="Size.Small">FULFILLED</MudChip></td>
+                            <td style="text-align:right">@fulfilledCount</td>
+                        </tr>
+                        <tr>
+                            <td><MudChip T="string" Color="Color.Error" Size="Size.Small">OVERDUE</MudChip></td>
+                            <td style="text-align:right">@overdueCount</td>
+                        </tr>
+                    </tbody>
+                </MudSimpleTable>
+            </MudPaper>
+        </MudItem>
+
+        @* Overdue Releases *@
+        @if (overdueReleases.Count > 0)
+        {
+            <MudItem xs="12">
+                <MudPaper Elevation="2" Class="pa-4">
+                    <MudText Typo="Typo.h6" Class="mb-2" Color="Color.Error">Overdue Releases</MudText>
+                    <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+                        <thead>
+                            <tr>
+                                <th>Release #</th>
+                                <th>PO #</th>
+                                <th>Customer</th>
+                                <th>Due Date</th>
+                                <th>Days Overdue</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var r in overdueReleases)
+                            {
+                                <tr>
+                                    <td>@r.ReleaseNumber</td>
+                                    <td>@r.PurchaseOrder?.PoNumber</td>
+                                    <td>@r.PurchaseOrder?.CustomerName</td>
+                                    <td>@r.DueDate.ToString("yyyy-MM-dd")</td>
+                                    <td>
+                                        <MudChip T="string" Color="Color.Error" Size="Size.Small">
+                                            @(Math.Abs(r.DaysUntilDue())) days
+                                        </MudChip>
+                                    </td>
+                                    <td>@r.Status</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                </MudPaper>
+            </MudItem>
+        }
+    </MudGrid>
+}
+
+@code {
+    private bool loading = true;
+    private int activeToolCount;
+    private int activeReleaseCount;
+    private int activeWoCount;
+    private int totalShorts;
+    private int openCount;
+    private int partialCount;
+    private int fulfilledCount;
+    private int overdueCount;
+    private List<LowStockItem> lowStockTools = new();
+    private List<Release> overdueReleases = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            // Active tools
+            activeToolCount = await DbContext.Tools.CountAsync(t => t.IsActive);
+
+            // Release counts
+            var releases = await DbContext.Releases
+                .Include(r => r.PurchaseOrder)
+                .Where(r => r.Status != "CANCELLED")
+                .ToListAsync();
+
+            activeReleaseCount = releases.Count(r => r.Status == "OPEN" || r.Status == "PARTIAL");
+            openCount = releases.Count(r => r.Status == "OPEN");
+            partialCount = releases.Count(r => r.Status == "PARTIAL");
+            fulfilledCount = releases.Count(r => r.Status == "FULFILLED");
+            overdueReleases = releases.Where(r => r.IsOverdue()).ToList();
+            overdueCount = overdueReleases.Count;
+
+            // Active work orders
+            activeWoCount = await DbContext.WorkOrders.CountAsync(wo => wo.Status == "ACTIVE");
+
+            // Shorts: load open release line items and hydrate
+            var openLineItems = await DbContext.ReleaseLineItems
+                .Include(rli => rli.Tool)
+                .Include(rli => rli.Release)
+                .Where(rli => rli.Release.Status == "OPEN" || rli.Release.Status == "PARTIAL")
+                .ToListAsync();
+            await KanbanCalculator.HydrateReleaseLineItems(DbContext, openLineItems);
+            totalShorts = openLineItems.Where(li => li.QuantityShort > 0).Sum(li => li.QuantityShort);
+
+            // Low stock: tools with numeric min policy where available inventory < min
+            var tools = await DbContext.Tools.Where(t => t.IsActive).ToListAsync();
+            var availableInventory = await KanbanCalculator.GetToolAvailableInventory(DbContext);
+
+            foreach (var tool in tools)
+            {
+                if (tool.MinStockPolicy?.Trim().ToUpper() == "ORDER")
+                    continue;
+
+                if (int.TryParse(tool.MinStockPolicy, out int minStock) && minStock > 0)
+                {
+                    var available = availableInventory.GetValueOrDefault(tool.Id, 0);
+                    if (available < minStock)
+                    {
+                        lowStockTools.Add(new LowStockItem
+                        {
+                            ToolCode = tool.ToolCode,
+                            Description = tool.Description ?? "",
+                            Available = available,
+                            MinStock = minStock,
+                            Deficit = minStock - available
+                        });
+                    }
+                }
+            }
+
+            lowStockTools = lowStockTools.OrderByDescending(l => l.Deficit).ToList();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading dashboard: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private class LowStockItem
+    {
+        public string ToolCode { get; set; } = "";
+        public string Description { get; set; } = "";
+        public int Available { get; set; }
+        public int MinStock { get; set; }
+        public int Deficit { get; set; }
+    }
+}

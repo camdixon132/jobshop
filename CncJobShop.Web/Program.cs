@@ -1,4 +1,5 @@
 using CncJobShop.Infrastructure.Data;
+using CncJobShop.Web.Services;
 using Microsoft.EntityFrameworkCore;
 using MudBlazor.Services;
 
@@ -12,11 +13,38 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
-
 // Add MudBlazor services
 builder.Services.AddMudServices();
 
 var app = builder.Build();
+
+// Handle --import command line argument
+if (args.Contains("--import"))
+{
+    var excelPath = args.SkipWhile(a => a != "--import").Skip(1).FirstOrDefault();
+    if (string.IsNullOrEmpty(excelPath))
+    {
+        // Default path
+        var kanbanRoot = Path.GetDirectoryName(AppContext.BaseDirectory);
+        // Walk up to find Kanban folder
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "XFileGKNAutoTracker1.8.xlsx")))
+            dir = dir.Parent;
+        excelPath = dir != null
+            ? Path.Combine(dir.FullName, "XFileGKNAutoTracker1.8.xlsx")
+            : "XFileGKNAutoTracker1.8.xlsx";
+    }
+
+    Console.WriteLine($"Importing from: {excelPath}");
+    using var scope = app.Services.CreateScope();
+    var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    var importer = new ExcelImportService(context);
+    var success = await importer.ImportFromExcel(excelPath);
+    foreach (var msg in importer.Log)
+        Console.WriteLine(msg);
+    Console.WriteLine(success ? "IMPORT SUCCEEDED" : "IMPORT FAILED");
+    return;
+}
 
 // Configure the HTTP request pipeline.
 if (!app.Environment.IsDevelopment())
@@ -33,7 +61,6 @@ app.UseAntiforgery();
 app.MapRazorComponents<CncJobShop.Web.Components.App>()
     .AddInteractiveServerRenderMode();
 
-// Seed the database with sample data
 // Seed the database with sample data
 using (var scope = app.Services.CreateScope())
 {

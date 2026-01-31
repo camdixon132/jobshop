@@ -1,0 +1,202 @@
+@page "/milkrun"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+<PageTitle>Milk Run / Staging</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-2">Milk Run / Staging</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">Parts staged for shipment. Ship queued items to record the shipment and create audit events.</MudText>
+
+<MudPaper Elevation="2" Class="pa-4">
+    <MudStack Row="true" Spacing="4" Class="mb-4">
+        <MudTextField T="string"
+                      Value="@searchString"
+                      Placeholder="Search by release, tool..."
+                      Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search"
+                      IconSize="Size.Medium"
+                      Class="mt-0"
+                      Immediate="true"
+                      DebounceInterval="300"
+                      ValueChanged="@((string s) => { searchString = s; FilterItems(); })" />
+        <MudSelect T="string" Label="Status" Value="@statusFilter" ValueChanged="@((string s) => { statusFilter = s; FilterItems(); })" Style="width: 150px;">
+            <MudSelectItem Value="@("All")">All</MudSelectItem>
+            <MudSelectItem Value="@("QUEUED")">Queued</MudSelectItem>
+            <MudSelectItem Value="@("SHIPPED")">Shipped</MudSelectItem>
+        </MudSelect>
+        <MudSelect T="string" Label="Method" Value="@methodFilter" ValueChanged="@((string s) => { methodFilter = s; FilterItems(); })" Style="width: 150px;">
+            <MudSelectItem Value="@("All")">All</MudSelectItem>
+            <MudSelectItem Value="@("MILK_RUN")">Milk Run</MudSelectItem>
+            <MudSelectItem Value="@("UPS_NDA")">UPS NDA</MudSelectItem>
+        </MudSelect>
+    </MudStack>
+
+    <MudDataGrid T="MilkRunItem"
+                 Items="@filteredItems"
+                 Dense="true"
+                 Hover="true"
+                 Loading="@loading"
+                 RowsPerPage="10">
+        <Columns>
+            <PropertyColumn Property="x => x.ReleaseLineItem.Release.ReleaseNumber" Title="Release #" />
+            <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
+            <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
+            <PropertyColumn Property="x => x.WorkOrderNumber" Title="Source" />
+            <PropertyColumn Property="x => x.Quantity" Title="Qty" />
+            <TemplateColumn Title="Method">
+                <CellTemplate>
+                    <MudChip T="string"
+                             Color="@(context.Item.Method == "MILK_RUN" ? Color.Primary : Color.Warning)"
+                             Size="Size.Small">
+                        @(context.Item.Method == "MILK_RUN" ? "Milk Run" : "UPS NDA")
+                    </MudChip>
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Status">
+                <CellTemplate>
+                    <MudChip T="string"
+                             Color="@(context.Item.Status == "QUEUED" ? Color.Info : Color.Success)"
+                             Size="Size.Small">
+                        @context.Item.Status
+                    </MudChip>
+                </CellTemplate>
+            </TemplateColumn>
+            <PropertyColumn Property="x => x.StagedDate" Title="Staged" Format="yyyy-MM-dd" />
+            <TemplateColumn Title="Actions" StickyRight="true">
+                <CellTemplate>
+                    @if (context.Item.Status == "QUEUED")
+                    {
+                        <MudButton Variant="Variant.Outlined"
+                                   Color="Color.Success"
+                                   Size="Size.Small"
+                                   StartIcon="@Icons.Material.Filled.LocalShipping"
+                                   OnClick="@(() => ShipItem(context.Item))">
+                            Ship
+                        </MudButton>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Success">Shipped</MudText>
+                    }
+                </CellTemplate>
+            </TemplateColumn>
+        </Columns>
+        <PagerContent>
+            <MudDataGridPager T="MilkRunItem" />
+        </PagerContent>
+    </MudDataGrid>
+
+    @if (!loading && filteredItems.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info" Class="mt-4">
+            No items in staging. Stage allocated items from the Releases page once allocation logic is implemented.
+        </MudAlert>
+    }
+</MudPaper>
+
+@code {
+    private List<MilkRunItem> milkRunItems = new();
+    private List<MilkRunItem> filteredItems = new();
+    private bool loading = true;
+    private string searchString = "";
+    private string statusFilter = "All";
+    private string methodFilter = "All";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadItems();
+    }
+
+    private async Task LoadItems()
+    {
+        loading = true;
+        try
+        {
+            milkRunItems = await DbContext.MilkRunItems
+                .Include(m => m.ReleaseLineItem)
+                    .ThenInclude(rli => rli.Release)
+                .Include(m => m.Tool)
+                .OrderByDescending(m => m.StagedDate)
+                .ToListAsync();
+
+            FilterItems();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading milk run items: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void FilterItems()
+    {
+        var result = milkRunItems.AsEnumerable();
+
+        if (statusFilter != "All")
+            result = result.Where(m => m.Status == statusFilter);
+
+        if (methodFilter != "All")
+            result = result.Where(m => m.Method == methodFilter);
+
+        if (!string.IsNullOrWhiteSpace(searchString))
+        {
+            var search = searchString.ToLower();
+            result = result.Where(m =>
+                (m.ReleaseLineItem?.Release?.ReleaseNumber?.ToLower().Contains(search) ?? false) ||
+                (m.Tool?.ToolCode?.ToLower().Contains(search) ?? false) ||
+                (m.WorkOrderNumber?.ToLower().Contains(search) ?? false));
+        }
+
+        filteredItems = result.ToList();
+    }
+
+    private async Task ShipItem(MilkRunItem item)
+    {
+        bool? confirm = await DialogService.ShowMessageBox(
+            "Confirm Shipment",
+            $"Ship {item.Quantity} x {item.Tool?.ToolCode} for release {item.ReleaseLineItem?.Release?.ReleaseNumber}?",
+            yesText: "Ship",
+            cancelText: "Cancel");
+
+        if (confirm == true)
+        {
+            try
+            {
+                item.Status = "SHIPPED";
+
+                var flowEvent = new WOFlowEvent
+                {
+                    EventType = "Ship",
+                    WorkOrderNumber = item.WorkOrderNumber,
+                    WorkOrderId = item.WorkOrderId,
+                    ToolId = item.ToolId,
+                    ReleaseId = item.ReleaseLineItem?.Release?.Id,
+                    ReleaseNumber = item.ReleaseLineItem?.Release?.ReleaseNumber,
+                    Quantity = item.Quantity,
+                    Method = item.Method,
+                    Timestamp = DateTime.UtcNow,
+                    Notes = "Shipped from milk run staging"
+                };
+
+                DbContext.WOFlowEvents.Add(flowEvent);
+                await DbContext.SaveChangesAsync();
+
+                Snackbar.Add($"Shipped {item.Quantity} x {item.Tool?.ToolCode}!", Severity.Success);
+                await LoadItems();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error shipping: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+}

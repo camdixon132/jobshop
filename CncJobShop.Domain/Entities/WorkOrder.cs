@@ -54,6 +54,74 @@ namespace CncJobShop.Domain.Entities
         public string Status { get; set; } = "ACTIVE";
 
         /// <summary>
+        /// Parent work order group (e.g., "W002")
+        /// Multiple WO lines share a parent
+        /// </summary>
+        [MaxLength(50)]
+        public string? WoParent { get; set; }
+
+        /// <summary>
+        /// Line number within the parent WO (e.g., 1, 2, 3)
+        /// </summary>
+        public int? LineNumber { get; set; }
+
+        /// <summary>
+        /// Order type: "Kanban" or "Spot Buy"
+        /// </summary>
+        [MaxLength(50)]
+        public string? OrderType { get; set; }
+
+        /// <summary>
+        /// Due date for this work order
+        /// </summary>
+        public DateTime? DueDate { get; set; }
+
+        /// <summary>
+        /// Alternate/customer part number (e.g., "22874-1")
+        /// </summary>
+        [MaxLength(100)]
+        public string? AltNumber { get; set; }
+
+        /// <summary>
+        /// QuickBooks Job number (e.g., "22874")
+        /// </summary>
+        [MaxLength(50)]
+        public string? QbJobNumber { get; set; }
+
+        /// <summary>
+        /// Current manufacturing stage (e.g., "Finishing", "Soft Turning(Blades)", "Material Ordered")
+        /// </summary>
+        [MaxLength(100)]
+        public string? Stage { get; set; }
+
+        /// <summary>
+        /// Date the current stage was set
+        /// </summary>
+        public DateTime? StageDate { get; set; }
+
+        /// <summary>
+        /// Notes about the current stage
+        /// </summary>
+        public string? StageNotes { get; set; }
+
+        /// <summary>
+        /// Outside vendor name if sent out for processing
+        /// </summary>
+        [MaxLength(200)]
+        public string? OutsideVendor { get; set; }
+
+        /// <summary>
+        /// How the work order was completed (e.g., "Inventory", "Shipped")
+        /// </summary>
+        [MaxLength(100)]
+        public string? DoneDisposition { get; set; }
+
+        /// <summary>
+        /// Date the work order was completed
+        /// </summary>
+        public DateTime? DoneDate { get; set; }
+
+        /// <summary>
         /// Optional notes about this work order
         /// </summary>
         public string? Notes { get; set; }

@@ -1,0 +1,71 @@
+@using MudBlazor
+@using CncJobShop.Domain.Entities
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <DialogContent>
+        <MudText Typo="Typo.body1" Class="mb-4">
+            Post completed parts from <strong>@WorkOrder.WorkOrderNumber</strong> (@WorkOrder.Tool?.ToolCode) to finished inventory.
+        </MudText>
+
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">
+            Available to post: <strong>@MaxQuantity</strong> pieces remaining in WIP
+        </MudAlert>
+
+        <MudForm @ref="form" @bind-IsValid="@success">
+            <MudNumericField @bind-Value="quantity"
+                             Label="Quantity to Post"
+                             Required="true"
+                             Min="1"
+                             Max="@MaxQuantity"
+                             Variant="Variant.Outlined"
+                             HelperText="@($"Max: {MaxQuantity}")" />
+        </MudForm>
+    </DialogContent>
+
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary"
+                   Variant="Variant.Filled"
+                   OnClick="Submit"
+                   Disabled="@(!success)"
+                   StartIcon="@Icons.Material.Filled.Inventory">
+            Post to Inventory
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter]
+    public WorkOrder WorkOrder { get; set; } = new();
+
+    [Parameter]
+    public int MaxQuantity { get; set; }
+
+    private MudForm form = null!;
+    private bool success;
+    private int quantity = 1;
+
+    private async Task Submit()
+    {
+        await form.Validate();
+
+        if (!form.IsValid) return;
+
+        if (quantity < 1 || quantity > MaxQuantity)
+        {
+            Snackbar.Add($"Quantity must be between 1 and {MaxQuantity}", Severity.Error);
+            return;
+        }
+
+        MudDialog.Close(DialogResult.Ok(quantity));
+    }
+
+    private void Cancel()
+    {
+        MudDialog.Cancel();
+    }
+}

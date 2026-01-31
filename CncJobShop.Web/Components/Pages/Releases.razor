@@ -1,0 +1,270 @@
+@page "/releases"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Helpers
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+<PageTitle>Releases</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-2">Customer Releases</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">Releases are customer demand events sent against a blanket Purchase Order.</MudText>
+
+<MudPaper Elevation="2" Class="pa-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
+        <MudStack Row="true" Spacing="4">
+            <MudTextField T="string"
+                          Value="@searchString"
+                          Placeholder="Search releases..."
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Filled.Search"
+                          IconSize="Size.Medium"
+                          Class="mt-0"
+                          Immediate="true"
+                          DebounceInterval="300"
+                          ValueChanged="@((string s) => { searchString = s; FilterReleases(); })" />
+            <MudSelect T="string" Label="Status" Value="@statusFilter" ValueChanged="@((string s) => { statusFilter = s; FilterReleases(); })" Style="width: 150px;">
+                <MudSelectItem Value="@("All")">All</MudSelectItem>
+                <MudSelectItem Value="@("OPEN")">Open</MudSelectItem>
+                <MudSelectItem Value="@("PARTIAL")">Partial</MudSelectItem>
+                <MudSelectItem Value="@("FULFILLED")">Fulfilled</MudSelectItem>
+                <MudSelectItem Value="@("CANCELLED")">Cancelled</MudSelectItem>
+            </MudSelect>
+        </MudStack>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="OpenAddReleaseDialog">
+            Add Release
+        </MudButton>
+    </MudStack>
+
+    <MudDataGrid T="Release"
+                 Items="@filteredReleases"
+                 Dense="true"
+                 Hover="true"
+                 Loading="@loading"
+                 RowsPerPage="10">
+        <Columns>
+            <HierarchyColumn T="Release" />
+            <PropertyColumn Property="x => x.ReleaseNumber" Title="Release #" />
+            <PropertyColumn Property="x => x.PurchaseOrder.PoNumber" Title="PO #" />
+            <PropertyColumn Property="x => x.PurchaseOrder.CustomerName" Title="Customer" />
+            <PropertyColumn Property="x => x.ReleaseDate" Title="Release Date" Format="yyyy-MM-dd" />
+            <PropertyColumn Property="x => x.DueDate" Title="Due Date" Format="yyyy-MM-dd" />
+            <TemplateColumn Title="Status">
+                <CellTemplate>
+                    <MudChip T="string"
+                             Color="@GetStatusColor(context.Item.Status)"
+                             Size="Size.Small">
+                        @context.Item.Status
+                    </MudChip>
+                    @if (context.Item.IsOverdue())
+                    {
+                        <MudChip T="string" Color="Color.Error" Size="Size.Small">OVERDUE</MudChip>
+                    }
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Actions" StickyRight="true">
+                <CellTemplate>
+                    <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                                   Size="Size.Small"
+                                   OnClick="@(() => OpenEditReleaseDialog(context.Item))" />
+                </CellTemplate>
+            </TemplateColumn>
+        </Columns>
+        <ChildRowContent>
+            <MudCard Elevation="0" Class="pa-4">
+                <MudCardHeader>
+                    <MudText Typo="Typo.h6">Line Items for @context.Item.ReleaseNumber</MudText>
+                </MudCardHeader>
+                <MudCardContent>
+                    <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+                        <thead>
+                            <tr>
+                                <th>Tool Code</th>
+                                <th>Description</th>
+                                <th style="text-align:right">Ordered</th>
+                                <th style="text-align:right">Shipped</th>
+                                <th style="text-align:right">Allocated</th>
+                                <th style="text-align:right">Remaining</th>
+                                <th style="text-align:right">Short</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var li in context.Item.LineItems)
+                            {
+                                <tr>
+                                    <td>@li.Tool.ToolCode</td>
+                                    <td>@li.Tool.Description</td>
+                                    <td style="text-align:right">@li.QuantityOrdered</td>
+                                    <td style="text-align:right">@li.QuantityShipped</td>
+                                    <td style="text-align:right">@li.QuantityAllocated</td>
+                                    <td style="text-align:right">@li.QuantityRemaining</td>
+                                    <td style="text-align:right">
+                                        @if (li.QuantityShort > 0)
+                                        {
+                                            <MudChip T="string" Color="Color.Error" Size="Size.Small">@li.QuantityShort</MudChip>
+                                        }
+                                        else
+                                        {
+                                            <span>0</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                </MudCardContent>
+            </MudCard>
+        </ChildRowContent>
+        <PagerContent>
+            <MudDataGridPager T="Release" />
+        </PagerContent>
+    </MudDataGrid>
+</MudPaper>
+
+@code {
+    private List<Release> releases = new();
+    private List<Release> filteredReleases = new();
+    private bool loading = true;
+    private string searchString = "";
+    private string statusFilter = "All";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadReleases();
+    }
+
+    private async Task LoadReleases()
+    {
+        loading = true;
+        try
+        {
+            releases = await DbContext.Releases
+                .Include(r => r.PurchaseOrder)
+                .Include(r => r.LineItems)
+                    .ThenInclude(li => li.Tool)
+                .OrderByDescending(r => r.ReleaseDate)
+                .ToListAsync();
+
+            var allLineItems = releases.SelectMany(r => r.LineItems).ToList();
+            await KanbanCalculator.HydrateReleaseLineItems(DbContext, allLineItems);
+
+            FilterReleases();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading releases: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void FilterReleases()
+    {
+        var result = releases.AsEnumerable();
+
+        if (statusFilter != "All")
+        {
+            result = result.Where(r => r.Status == statusFilter);
+        }
+
+        if (!string.IsNullOrWhiteSpace(searchString))
+        {
+            var search = searchString.ToLower();
+            result = result.Where(r =>
+                (r.ReleaseNumber?.ToLower().Contains(search) ?? false) ||
+                (r.PurchaseOrder?.PoNumber?.ToLower().Contains(search) ?? false) ||
+                (r.PurchaseOrder?.CustomerName?.ToLower().Contains(search) ?? false));
+        }
+
+        filteredReleases = result.ToList();
+    }
+
+    private Color GetStatusColor(string status) => status switch
+    {
+        "OPEN" => Color.Info,
+        "PARTIAL" => Color.Warning,
+        "FULFILLED" => Color.Success,
+        "CANCELLED" => Color.Default,
+        _ => Color.Default
+    };
+
+    private async Task OpenAddReleaseDialog()
+    {
+        var parameters = new DialogParameters
+        {
+            ["Release"] = new Release
+            {
+                ReleaseDate = DateTime.UtcNow,
+                DueDate = DateTime.UtcNow.AddDays(56) // 8 weeks
+            },
+            ["IsEdit"] = false
+        };
+
+        var options = new DialogOptions
+        {
+            CloseOnEscapeKey = true,
+            MaxWidth = MaxWidth.Large,
+            FullWidth = true
+        };
+
+        var dialog = await DialogService.ShowAsync<Dialogs.ReleaseDialog>("Add New Release", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is Release newRelease)
+        {
+            try
+            {
+                DbContext.Releases.Add(newRelease);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Release {newRelease.ReleaseNumber} added successfully!", Severity.Success);
+                await LoadReleases();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error saving release: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task OpenEditReleaseDialog(Release release)
+    {
+        var parameters = new DialogParameters
+        {
+            ["Release"] = release,
+            ["IsEdit"] = true
+        };
+
+        var options = new DialogOptions
+        {
+            CloseOnEscapeKey = true,
+            MaxWidth = MaxWidth.Large,
+            FullWidth = true
+        };
+
+        var dialog = await DialogService.ShowAsync<Dialogs.ReleaseDialog>("Edit Release", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled)
+        {
+            try
+            {
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Release {release.ReleaseNumber} updated!", Severity.Success);
+                await LoadReleases();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error updating release: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+}

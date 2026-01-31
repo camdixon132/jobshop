@@ -1,0 +1,108 @@
+@using MudBlazor
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@inject ApplicationDbContext DbContext
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <DialogContent>
+        <MudForm @ref="form" @bind-IsValid="@success">
+            <MudGrid>
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="WorkOrder.WorkOrderNumber"
+                                  Label="Work Order Number"
+                                  Required="true"
+                                  RequiredError="WO number is required"
+                                  Placeholder="e.g. W216-1"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="int"
+                               Label="Tool"
+                               @bind-Value="WorkOrder.ToolId"
+                               Required="true"
+                               RequiredError="Tool is required"
+                               Variant="Variant.Outlined">
+                        @foreach (var tool in tools)
+                        {
+                            <MudSelectItem Value="@tool.Id">@tool.ToolCode - @tool.Description</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudNumericField @bind-Value="WorkOrder.QuantityPlanned"
+                                     Label="Quantity Planned"
+                                     Required="true"
+                                     Min="1"
+                                     Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="string"
+                               Label="Status"
+                               @bind-Value="WorkOrder.Status"
+                               Variant="Variant.Outlined">
+                        <MudSelectItem Value="@("ACTIVE")">Active</MudSelectItem>
+                        <MudSelectItem Value="@("COMPLETED")">Completed</MudSelectItem>
+                        <MudSelectItem Value="@("CANCELLED")">Cancelled</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="WorkOrder.Notes"
+                                  Label="Notes"
+                                  Lines="2"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+            </MudGrid>
+        </MudForm>
+    </DialogContent>
+
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary"
+                   Variant="Variant.Filled"
+                   OnClick="Submit"
+                   Disabled="@(!success)">
+            Save
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter]
+    public WorkOrder WorkOrder { get; set; } = new();
+
+    private MudForm form = null!;
+    private bool success;
+    private List<Tool> tools = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        tools = await DbContext.Tools
+            .Where(t => t.IsActive)
+            .OrderBy(t => t.ToolCode)
+            .ToListAsync();
+    }
+
+    private async Task Submit()
+    {
+        await form.Validate();
+
+        if (form.IsValid)
+        {
+            MudDialog.Close(DialogResult.Ok(WorkOrder));
+        }
+    }
+
+    private void Cancel()
+    {
+        MudDialog.Cancel();
+    }
+}

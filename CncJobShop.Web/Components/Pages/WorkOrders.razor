@@ -1,0 +1,308 @@
+@page "/workorders"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Helpers
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+<PageTitle>Work Orders</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-2">Work Orders</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">Internal manufacturing batches (WIP supply). Post completed parts to inventory when ready.</MudText>
+
+<MudPaper Elevation="2" Class="pa-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
+        <MudStack Row="true" Spacing="4">
+            <MudTextField T="string"
+                          Value="@searchString"
+                          Placeholder="Search work orders..."
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Filled.Search"
+                          IconSize="Size.Medium"
+                          Class="mt-0"
+                          Immediate="true"
+                          DebounceInterval="300"
+                          ValueChanged="@((string s) => { searchString = s; FilterWorkOrders(); })" />
+            <MudSelect T="string" Label="Status" Value="@statusFilter" ValueChanged="@((string s) => { statusFilter = s; FilterWorkOrders(); })" Style="width: 150px;">
+                <MudSelectItem Value="@("All")">All</MudSelectItem>
+                <MudSelectItem Value="@("ACTIVE")">Active</MudSelectItem>
+                <MudSelectItem Value="@("COMPLETED")">Completed</MudSelectItem>
+                <MudSelectItem Value="@("CANCELLED")">Cancelled</MudSelectItem>
+            </MudSelect>
+        </MudStack>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="OpenAddWorkOrderDialog">
+            Add Work Order
+        </MudButton>
+    </MudStack>
+
+    <MudDataGrid T="WorkOrder"
+                 Items="@filteredWorkOrders"
+                 Dense="true"
+                 Hover="true"
+                 Loading="@loading"
+                 RowsPerPage="10">
+        <Columns>
+            <PropertyColumn Property="x => x.WorkOrderNumber" Title="WO #" />
+            <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
+            <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
+            <PropertyColumn Property="x => x.QuantityPlanned" Title="Planned" />
+            <TemplateColumn Title="Remaining">
+                <CellTemplate>
+                    @context.Item.QuantityRemaining
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Allocated">
+                <CellTemplate>
+                    @context.Item.QuantityAllocated
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Available">
+                <CellTemplate>
+                    @if (context.Item.QuantityAvailable > 0)
+                    {
+                        <MudChip T="string" Color="Color.Success" Size="Size.Small">@context.Item.QuantityAvailable</MudChip>
+                    }
+                    else
+                    {
+                        <span>0</span>
+                    }
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Progress">
+                <CellTemplate>
+                    <MudProgressLinear Value="@context.Item.GetCompletionPercentage()"
+                                       Color="Color.Primary"
+                                       Size="Size.Medium"
+                                       Rounded="true"
+                                       Style="min-width: 80px;" />
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Status">
+                <CellTemplate>
+                    <MudChip T="string"
+                             Color="@GetStatusColor(context.Item.Status)"
+                             Size="Size.Small">
+                        @context.Item.Status
+                    </MudChip>
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Actions" StickyRight="true">
+                <CellTemplate>
+                    @if (context.Item.Status == "ACTIVE" && context.Item.QuantityRemaining > 0)
+                    {
+                        <MudButton Variant="Variant.Outlined"
+                                   Color="Color.Primary"
+                                   Size="Size.Small"
+                                   StartIcon="@Icons.Material.Filled.Inventory"
+                                   OnClick="@(() => OpenPostToInventoryDialog(context.Item))">
+                            Post to Inv
+                        </MudButton>
+                    }
+                    <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                                   Size="Size.Small"
+                                   OnClick="@(() => OpenEditWorkOrderDialog(context.Item))" />
+                </CellTemplate>
+            </TemplateColumn>
+        </Columns>
+        <PagerContent>
+            <MudDataGridPager T="WorkOrder" />
+        </PagerContent>
+    </MudDataGrid>
+</MudPaper>
+
+@code {
+    private List<WorkOrder> workOrders = new();
+    private List<WorkOrder> filteredWorkOrders = new();
+    private bool loading = true;
+    private string searchString = "";
+    private string statusFilter = "All";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadWorkOrders();
+    }
+
+    private async Task LoadWorkOrders()
+    {
+        loading = true;
+        try
+        {
+            workOrders = await DbContext.WorkOrders
+                .Include(wo => wo.Tool)
+                .OrderByDescending(wo => wo.CreatedDate)
+                .ToListAsync();
+
+            await KanbanCalculator.HydrateWorkOrders(DbContext, workOrders);
+            FilterWorkOrders();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading work orders: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void FilterWorkOrders()
+    {
+        var result = workOrders.AsEnumerable();
+
+        if (statusFilter != "All")
+            result = result.Where(wo => wo.Status == statusFilter);
+
+        if (!string.IsNullOrWhiteSpace(searchString))
+        {
+            var search = searchString.ToLower();
+            result = result.Where(wo =>
+                (wo.WorkOrderNumber?.ToLower().Contains(search) ?? false) ||
+                (wo.Tool?.ToolCode?.ToLower().Contains(search) ?? false) ||
+                (wo.Tool?.Description?.ToLower().Contains(search) ?? false));
+        }
+
+        filteredWorkOrders = result.ToList();
+    }
+
+    private Color GetStatusColor(string status) => status switch
+    {
+        "ACTIVE" => Color.Info,
+        "COMPLETED" => Color.Success,
+        "CANCELLED" => Color.Default,
+        _ => Color.Default
+    };
+
+    private async Task OpenAddWorkOrderDialog()
+    {
+        var parameters = new DialogParameters
+        {
+            ["WorkOrder"] = new WorkOrder
+            {
+                CreatedDate = DateTime.UtcNow,
+                Status = "ACTIVE"
+            }
+        };
+
+        var options = new DialogOptions
+        {
+            CloseOnEscapeKey = true,
+            MaxWidth = MaxWidth.Medium,
+            FullWidth = true
+        };
+
+        var dialog = await DialogService.ShowAsync<Dialogs.WorkOrderDialog>("Add Work Order", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is WorkOrder newWo)
+        {
+            try
+            {
+                DbContext.WorkOrders.Add(newWo);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Work Order {newWo.WorkOrderNumber} created!", Severity.Success);
+                await LoadWorkOrders();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error saving work order: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task OpenEditWorkOrderDialog(WorkOrder wo)
+    {
+        var parameters = new DialogParameters
+        {
+            ["WorkOrder"] = wo
+        };
+
+        var options = new DialogOptions
+        {
+            CloseOnEscapeKey = true,
+            MaxWidth = MaxWidth.Medium,
+            FullWidth = true
+        };
+
+        var dialog = await DialogService.ShowAsync<Dialogs.WorkOrderDialog>("Edit Work Order", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled)
+        {
+            try
+            {
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Work Order {wo.WorkOrderNumber} updated!", Severity.Success);
+                await LoadWorkOrders();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error updating work order: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task OpenPostToInventoryDialog(WorkOrder wo)
+    {
+        var parameters = new DialogParameters
+        {
+            ["WorkOrder"] = wo,
+            ["MaxQuantity"] = wo.QuantityRemaining
+        };
+
+        var options = new DialogOptions
+        {
+            CloseOnEscapeKey = true,
+            MaxWidth = MaxWidth.Small,
+            FullWidth = true
+        };
+
+        var dialog = await DialogService.ShowAsync<Dialogs.PostToInventoryDialog>("Post to Inventory", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is int quantity)
+        {
+            try
+            {
+                // Create the audit event
+                var flowEvent = new WOFlowEvent
+                {
+                    EventType = "Inventory",
+                    WorkOrderNumber = wo.WorkOrderNumber,
+                    WorkOrderId = wo.Id,
+                    ToolId = wo.ToolId,
+                    Quantity = quantity,
+                    Timestamp = DateTime.UtcNow,
+                    Notes = $"Posted from WO {wo.WorkOrderNumber}"
+                };
+
+                // Create the inventory line
+                var invLine = new InventoryLine
+                {
+                    ToolId = wo.ToolId,
+                    SourceWorkOrderNumber = wo.WorkOrderNumber,
+                    Quantity = quantity,
+                    InvTimestamp = DateTime.UtcNow,
+                    Notes = $"From {wo.WorkOrderNumber}"
+                };
+
+                DbContext.WOFlowEvents.Add(flowEvent);
+                DbContext.InventoryLines.Add(invLine);
+                await DbContext.SaveChangesAsync();
+
+                Snackbar.Add($"Posted {quantity} pcs from {wo.WorkOrderNumber} to inventory!", Severity.Success);
+                await LoadWorkOrders();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error posting to inventory: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+}

@@ -1,0 +1,118 @@
+@page "/allocations"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+<PageTitle>Allocations</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-2">Allocations</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">Hard reservations linking supply (WIP or Inventory) to demand (Release line items). Read-only view.</MudText>
+
+<MudPaper Elevation="2" Class="pa-4">
+    <MudStack Row="true" Spacing="4" Class="mb-4">
+        <MudTextField T="string"
+                      Value="@searchString"
+                      Placeholder="Search by release, tool, or WO..."
+                      Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search"
+                      IconSize="Size.Medium"
+                      Class="mt-0"
+                      Immediate="true"
+                      DebounceInterval="300"
+                      ValueChanged="@((string s) => { searchString = s; FilterAllocations(); })" />
+        <MudSelect T="string" Label="Source Type" Value="@sourceFilter" ValueChanged="@((string s) => { sourceFilter = s; FilterAllocations(); })" Style="width: 160px;">
+            <MudSelectItem Value="@("All")">All</MudSelectItem>
+            <MudSelectItem Value="@("WIP")">WIP</MudSelectItem>
+            <MudSelectItem Value="@("INVENTORY")">Inventory</MudSelectItem>
+        </MudSelect>
+    </MudStack>
+
+    <MudDataGrid T="Allocation"
+                 Items="@filteredAllocations"
+                 Dense="true"
+                 Hover="true"
+                 Loading="@loading"
+                 RowsPerPage="15">
+        <Columns>
+            <PropertyColumn Property="x => x.ReleaseLineItem.Release.ReleaseNumber" Title="Release #" />
+            <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
+            <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
+            <PropertyColumn Property="x => x.WorkOrderNumber" Title="Source WO" />
+            <TemplateColumn Title="Source Type">
+                <CellTemplate>
+                    <MudChip T="string"
+                             Color="@(context.Item.SourceType == "WIP" ? Color.Primary : Color.Secondary)"
+                             Size="Size.Small">
+                        @context.Item.SourceType
+                    </MudChip>
+                </CellTemplate>
+            </TemplateColumn>
+            <PropertyColumn Property="x => x.Quantity" Title="Qty" />
+            <PropertyColumn Property="x => x.AllocatedDate" Title="Allocated" Format="yyyy-MM-dd" />
+            <PropertyColumn Property="x => x.Notes" Title="Notes" />
+        </Columns>
+        <PagerContent>
+            <MudDataGridPager T="Allocation" />
+        </PagerContent>
+    </MudDataGrid>
+</MudPaper>
+
+@code {
+    private List<Allocation> allocations = new();
+    private List<Allocation> filteredAllocations = new();
+    private bool loading = true;
+    private string searchString = "";
+    private string sourceFilter = "All";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAllocations();
+    }
+
+    private async Task LoadAllocations()
+    {
+        loading = true;
+        try
+        {
+            allocations = await DbContext.Allocations
+                .Include(a => a.ReleaseLineItem)
+                    .ThenInclude(rli => rli.Release)
+                .Include(a => a.Tool)
+                .OrderByDescending(a => a.AllocatedDate)
+                .ToListAsync();
+
+            FilterAllocations();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading allocations: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void FilterAllocations()
+    {
+        var result = allocations.AsEnumerable();
+
+        if (sourceFilter != "All")
+            result = result.Where(a => a.SourceType == sourceFilter);
+
+        if (!string.IsNullOrWhiteSpace(searchString))
+        {
+            var search = searchString.ToLower();
+            result = result.Where(a =>
+                (a.ReleaseLineItem?.Release?.ReleaseNumber?.ToLower().Contains(search) ?? false) ||
+                (a.Tool?.ToolCode?.ToLower().Contains(search) ?? false) ||
+                (a.WorkOrderNumber?.ToLower().Contains(search) ?? false));
+        }
+
+        filteredAllocations = result.ToList();
+    }
+}
