@@ -1,0 +1,165 @@
+﻿@using MudBlazor
+@using CncJobShop.Domain.Entities
+@inject ISnackbar Snackbar
+
+
+<MudDialog>
+    <DialogContent>
+        <MudForm @ref="form" @bind-IsValid="@success">
+            <MudGrid>
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="Tool.ToolCode"
+                                  Label="Tool Code"
+                                  Required="true"
+                                  RequiredError="Tool code is required"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="Tool.KanbanCardClass"
+                                  Label="Kanban Card Class"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="Tool.Description"
+                                  Label="Description"
+                                  Lines="2"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="Tool.JobNumber"
+                                  Label="QuickBooks Job Number"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudSwitch @bind-Value="Tool.IsActive"
+                               Label="Active"
+                               Color="Color.Success" />
+                </MudItem>
+
+                <MudItem xs="12">
+                    <MudText Typo="Typo.h6" Class="mt-2 mb-2">Stocking Policy</MudText>
+                    <MudDivider />
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="Tool.MinStockPolicy"
+                                  Label="Min Stock Policy"
+                                  Required="true"
+                                  RequiredError="Min policy is required"
+                                  HelperText="Enter a number or 'ORDER'"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudNumericField @bind-Value="Tool.MaxStock"
+                                     Label="Max Stock"
+                                     Required="true"
+                                     Min="0"
+                                     Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12">
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
+                        <MudText Typo="Typo.body2">
+                            <strong>Min = "ORDER":</strong> Don't build until customer sends a release. When release arrives, build to Max quantity.<br />
+                            <strong>Min = number:</strong> Maintain at least this quantity. If below Min, build up to Max.
+                        </MudText>
+                    </MudAlert>
+                </MudItem>
+            </MudGrid>
+        </MudForm>
+    </DialogContent>
+
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary"
+                   Variant="Variant.Filled"
+                   OnClick="Submit"
+                   Disabled="@(!success)">
+            Save
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    MudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter]
+    public Tool Tool { get; set; } = new();
+
+    private MudForm form = null!;
+    private bool success;
+
+    /// <summary>
+    /// Validate and save the tool
+    /// </summary>
+    private async Task Submit()
+    {
+        await form.Validate();
+
+        if (form.IsValid)
+        {
+            // Validate Min/Max logic
+            if (!ValidateMinMaxPolicy())
+            {
+                return;
+            }
+
+            MudDialog.Close(DialogResult.Ok(Tool));
+        }
+    }
+
+    /// <summary>
+    /// Cancel the dialog
+    /// </summary>
+    private void Cancel()
+    {
+        MudDialog.Cancel();
+    }
+
+    /// <summary>
+    /// Validate Min/Max policy makes sense
+    /// </summary>
+    private bool ValidateMinMaxPolicy()
+    {
+        var minPolicy = Tool.MinStockPolicy?.Trim().ToUpper();
+
+        // If Min is "ORDER", Max must be > 0
+        if (minPolicy == "ORDER")
+        {
+            if (Tool.MaxStock <= 0)
+            {
+                Snackbar.Add("Max Stock must be greater than 0 when Min = ORDER", Severity.Error);
+                return false;
+            }
+            return true;
+        }
+
+        // If Min is a number, it must be valid
+        if (int.TryParse(minPolicy, out int minValue))
+        {
+            if (minValue < 0)
+            {
+                Snackbar.Add("Min Stock cannot be negative", Severity.Error);
+                return false;
+            }
+
+            if (minValue > Tool.MaxStock)
+            {
+                Snackbar.Add("Min Stock cannot be greater than Max Stock", Severity.Error);
+                return false;
+            }
+
+            return true;
+        }
+
+        // Invalid format
+        Snackbar.Add("Min Stock Policy must be a number or 'ORDER'", Severity.Error);
+        return false;
+    }
+}

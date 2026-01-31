@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="CncJobShop.Application/CncJobShop.Application.csproj" />
+  <Project Path="CncJobShop.Domain/CncJobShop.Domain.csproj" />
+  <Project Path="CncJobShop.Infrastructure/CncJobShop.Infrastructure.csproj" />
+  <Project Path="CncJobShop.Web/CncJobShop.Web.csproj" />
+</Solution>

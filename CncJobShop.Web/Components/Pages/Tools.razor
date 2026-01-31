@@ -1,0 +1,253 @@
+﻿@page "/tools"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@using CncJobShop.Web.Components.Dialogs
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+<PageTitle>Tool Master</PageTitle>
+
+<MudText Typo="Typo.h4" GutterBottom="true">Tool Master</MudText>
+<MudText Typo="Typo.body1" Class="mb-4">Manage all tools, dies, and parts with Min/Max stocking policies</MudText>
+
+<MudPaper Class="pa-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
+        <MudTextField @bind-Value="searchString"
+                      Placeholder="Search tools..."
+                      Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search"
+                      IconSize="Size.Medium"
+                      Class="mt-0"
+                      Immediate="true"
+                      DebounceInterval="300">
+        </MudTextField>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="OpenAddToolDialog">
+            Add Tool
+        </MudButton>
+    </MudStack>
+
+    <MudDataGrid T="Tool"
+                 Items="@filteredTools"
+                 Dense="true"
+                 Hover="true"
+                 Loading="@loading"
+                 ReadOnly="false"
+                 EditMode="DataGridEditMode.Form">
+
+        <Columns>
+            <PropertyColumn Property="x => x.ToolCode" Title="Tool Code" />
+            <PropertyColumn Property="x => x.Description" Title="Description" />
+            <PropertyColumn Property="x => x.KanbanCardClass" Title="Class" />
+            <PropertyColumn Property="x => x.JobNumber" Title="Job #" />
+            <PropertyColumn Property="x => x.MinStockPolicy" Title="Min" />
+            <PropertyColumn Property="x => x.MaxStock" Title="Max" />
+
+            <TemplateColumn Title="Status" Sortable="false">
+                <CellTemplate>
+                    @if (context.Item.IsActive)
+                    {
+                        <MudChip Color="Color.Success" Size="Size.Small">Active</MudChip>
+                    }
+                    else
+                    {
+                        <MudChip Color="Color.Default" Size="Size.Small">Inactive</MudChip>
+                    }
+                </CellTemplate>
+            </TemplateColumn>
+
+            <TemplateColumn Title="Actions" Sortable="false" Filterable="false">
+                <CellTemplate>
+                    <MudStack Row="true" Spacing="1">
+                        <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                                       Size="Size.Small"
+                                       Color="Color.Primary"
+                                       OnClick="@(() => OpenEditToolDialog(context.Item))" />
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                       Size="Size.Small"
+                                       Color="Color.Error"
+                                       OnClick="@(() => DeleteTool(context.Item))" />
+                    </MudStack>
+                </CellTemplate>
+            </TemplateColumn>
+        </Columns>
+
+        <PagerContent>
+            <MudDataGridPager T="Tool" />
+        </PagerContent>
+    </MudDataGrid>
+</MudPaper>
+
+@code {
+    private List<Tool> tools = new();
+    private List<Tool> filteredTools = new();
+    private string searchString = "";
+    private bool loading = true;
+
+    /// <summary>
+    /// Loads tools when the page first loads
+    /// </summary>
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadTools();
+    }
+
+    /// <summary>
+    /// Load all tools from database
+    /// </summary>
+    private async Task LoadTools()
+    {
+        loading = true;
+        try
+        {
+            // Load all tools from database, ordered by ToolCode
+            tools = await DbContext.Tools
+                .OrderBy(t => t.ToolCode)
+                .ToListAsync();
+
+            FilterTools();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading tools: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    /// <summary>
+    /// Filter tools based on search string
+    /// </summary>
+    private void FilterTools()
+    {
+        if (string.IsNullOrWhiteSpace(searchString))
+        {
+            filteredTools = tools;
+        }
+        else
+        {
+            var search = searchString.ToLower();
+            filteredTools = tools.Where(t =>
+                (t.ToolCode?.ToLower().Contains(search) ?? false) ||
+                (t.Description?.ToLower().Contains(search) ?? false) ||
+                (t.KanbanCardClass?.ToLower().Contains(search) ?? false)
+            ).ToList();
+        }
+    }
+
+    /// <summary>
+    /// Watch for search string changes
+    /// </summary>
+    protected override void OnParametersSet()
+    {
+        FilterTools();
+    }
+
+    /// <summary>
+    /// Open dialog to add a new tool
+    /// </summary>
+    private async Task OpenAddToolDialog()
+    {
+        var parameters = new DialogParameters
+        {
+            ["Tool"] = new Tool { IsActive = true }
+        };
+
+        var options = new DialogOptions
+        {
+            CloseOnEscapeKey = true,
+            MaxWidth = MaxWidth.Medium,
+            FullWidth = true
+        };
+
+        var dialog = await DialogService.ShowAsync<ToolDialog>("Add New Tool", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is Tool newTool)
+        {
+            try
+            {
+                DbContext.Tools.Add(newTool);
+                await DbContext.SaveChangesAsync();
+
+                Snackbar.Add($"Tool {newTool.ToolCode} added successfully!", Severity.Success);
+                await LoadTools();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error saving tool: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Open dialog to edit existing tool
+    /// </summary>
+    private async Task OpenEditToolDialog(Tool tool)
+    {
+        var parameters = new DialogParameters
+        {
+            ["Tool"] = tool
+        };
+
+        var options = new DialogOptions
+        {
+            CloseOnEscapeKey = true,
+            MaxWidth = MaxWidth.Medium,
+            FullWidth = true
+        };
+
+        var dialog = await DialogService.ShowAsync<ToolDialog>("Edit Tool", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled)
+        {
+            try
+            {
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Tool {tool.ToolCode} updated successfully!", Severity.Success);
+                await LoadTools();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error updating tool: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Delete a tool (with confirmation)
+    /// </summary>
+    private async Task DeleteTool(Tool tool)
+    {
+        bool? confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            $"Are you sure you want to delete tool {tool.ToolCode}?",
+            yesText: "Delete",
+            cancelText: "Cancel");
+
+        if (confirm == true)
+        {
+            try
+            {
+                DbContext.Tools.Remove(tool);
+                await DbContext.SaveChangesAsync();
+
+                Snackbar.Add($"Tool {tool.ToolCode} deleted successfully!", Severity.Success);
+                await LoadTools();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error deleting tool: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+}
