@@ -8,9 +8,9 @@
         <MudSimpleTable Dense="true" Hover="true" Bordered="true">
             <thead>
                 <tr>
-                    <th>WO #</th>
+                    <th>@GetSourceColumnHeader()</th>
                     <th>Tool</th>
-                    <th style="text-align:right">Remaining</th>
+                    <th style="text-align:right">@GetQtyColumnHeader()</th>
                     <th style="text-align:right; width: 140px;">Qty to Move</th>
                 </tr>
             </thead>
@@ -18,8 +18,8 @@
                 @foreach (var line in Lines)
                 {
                     <tr>
-                        <td>@line.WorkOrder.WorkOrderNumber</td>
-                        <td>@line.WorkOrder.Tool?.ToolCode</td>
+                        <td>@line.DisplayLabel</td>
+                        <td>@line.DisplayToolCode</td>
                         <td style="text-align:right">@line.MaxQuantity</td>
                         <td style="text-align:right">
                             <MudNumericField T="int"
@@ -73,6 +73,7 @@
     {
         "Inventory" => "Post selected work orders to inventory. Adjust quantities as needed.",
         "MilkRun" => "Queue allocated work orders to the Milk Run. Adjust quantities as needed.",
+        "InventoryMilkRun" => "Queue allocated inventory to the Milk Run. Adjust quantities as needed.",
         "UPS_NDA" => "Ship selected work orders via UPS Next Day Air. Enter tracking number below.",
         _ => ""
     };
@@ -81,8 +82,22 @@
     {
         "Inventory" => "Post to Inventory",
         "MilkRun" => "Queue to Milk Run",
+        "InventoryMilkRun" => "Queue to Milk Run",
         "UPS_NDA" => "Ship UPS NDA",
         _ => "Submit"
+    };
+
+    private string GetSourceColumnHeader() => ActionType switch
+    {
+        "InventoryMilkRun" => "Source WO",
+        _ => "WO #"
+    };
+
+    private string GetQtyColumnHeader() => ActionType switch
+    {
+        "InventoryMilkRun" => "Allocated",
+        "MilkRun" => "Allocated",
+        _ => "Remaining"
     };
 
     private void Cancel() => MudDialog.Cancel();

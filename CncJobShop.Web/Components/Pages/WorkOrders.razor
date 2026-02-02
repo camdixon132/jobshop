@@ -336,6 +336,7 @@
                 .OrderBy(a => a.AllocatedDate)
                 .ToListAsync();
             woAllocations = allAllocations
+                .Where(a => a.WorkOrderId.HasValue)
                 .GroupBy(a => a.WorkOrderId!.Value)
                 .ToDictionary(g => g.Key, g => g.ToList());
 
@@ -357,6 +358,7 @@
                 .OrderByDescending(m => m.StagedDate)
                 .ToListAsync();
             woMilkRunItems = allMilkRunItems
+                .Where(m => m.WorkOrderId.HasValue)
                 .GroupBy(m => m.WorkOrderId!.Value)
                 .ToDictionary(g => g.Key, g => g.ToList());
 
@@ -454,7 +456,9 @@
             }
             catch (Exception ex)
             {
+                DbContext.ChangeTracker.Clear();
                 Snackbar.Add($"Error updating work order: {ex.Message}", Severity.Error);
+                await LoadWorkOrders();
             }
         }
     }
@@ -525,6 +529,8 @@
             .Select(wo => new BulkActionLine
             {
                 WorkOrder = wo,
+                DisplayLabel = wo.WorkOrderNumber,
+                DisplayToolCode = wo.Tool?.ToolCode ?? "",
                 MaxQuantity = wo.QuantityRemaining,
                 Quantity = wo.QuantityRemaining
             })
@@ -597,7 +603,7 @@
                         alloc.SourceType = "INVENTORY";
                         alloc.WorkOrderNumber = "INV";
                         alloc.WorkOrderId = null;
-                        alloc.InventoryLineId = invLine.Id;
+                        alloc.InventoryLine = invLine; // use nav property so EF fixes up the FK after insert
                     }
 
                     // Mark WO completed if fully consumed
@@ -611,17 +617,15 @@
 
                 await DbContext.SaveChangesAsync();
 
-                // Fix up InventoryLineId references after save (now IDs are assigned)
-                // Re-query allocations that need the InventoryLineId set
-                await DbContext.SaveChangesAsync();
-
                 Snackbar.Add($"Posted {confirmedLines.Count} work order(s) to inventory.", Severity.Success);
                 selectedWorkOrders.Clear();
                 await LoadWorkOrders();
             }
             catch (Exception ex)
             {
+                DbContext.ChangeTracker.Clear();
                 Snackbar.Add($"Error posting to inventory: {ex.Message}", Severity.Error);
+                await LoadWorkOrders();
             }
         }
     }
@@ -642,6 +646,8 @@
         var lines = activeWos.Select(wo => new BulkActionLine
         {
             WorkOrder = wo,
+            DisplayLabel = wo.WorkOrderNumber,
+            DisplayToolCode = wo.Tool?.ToolCode ?? "",
             MaxQuantity = wo.QuantityAllocated,
             Quantity = wo.QuantityAllocated
         }).ToList();
@@ -703,7 +709,9 @@
             }
             catch (Exception ex)
             {
+                DbContext.ChangeTracker.Clear();
                 Snackbar.Add($"Error queuing to milk run: {ex.Message}", Severity.Error);
+                await LoadWorkOrders();
             }
         }
     }
@@ -829,8 +837,10 @@
             }
             catch (Exception ex)
             {
+                DbContext.ChangeTracker.Clear();
                 var msg = ex.InnerException?.Message ?? ex.Message;
                 Snackbar.Add($"Error shipping UPS NDA: {msg}", Severity.Error);
+                await LoadWorkOrders();
             }
         }
     }
@@ -904,7 +914,9 @@
             }
             catch (Exception ex)
             {
+                DbContext.ChangeTracker.Clear();
                 Snackbar.Add($"Error setting stage: {ex.Message}", Severity.Error);
+                await LoadWorkOrders();
             }
         }
     }
@@ -943,8 +955,10 @@
         }
         catch (Exception ex)
         {
+            DbContext.ChangeTracker.Clear();
             var msg = ex.InnerException?.Message ?? ex.Message;
             Snackbar.Add($"Error deleting work orders: {msg}", Severity.Error);
+            await LoadWorkOrders();
         }
     }
 }

@@ -2,6 +2,7 @@
 @using CncJobShop.Domain.Entities
 @using CncJobShop.Infrastructure.Data
 @using CncJobShop.Web.Helpers
+@using CncJobShop.Web.Models
 @using Microsoft.EntityFrameworkCore
 @using MudBlazor
 @inject ApplicationDbContext DbContext
@@ -69,6 +70,13 @@
                       DebounceInterval="300"
                       ValueChanged="@((string s) => { searchString = s; FilterInventory(); })" />
         <MudStack Row="true" Spacing="2">
+            <MudButton Variant="Variant.Outlined"
+                       Color="Color.Secondary"
+                       StartIcon="@Icons.Material.Filled.LocalShipping"
+                       Disabled="@(!HasSelection)"
+                       OnClick="BulkQueueToMilkRun">
+                Queue to Milk Run
+            </MudButton>
             <MudButton Variant="Variant.Outlined"
                        Color="Color.Error"
                        StartIcon="@Icons.Material.Filled.Delete"
@@ -227,6 +235,94 @@
             catch (Exception ex)
             {
                 Snackbar.Add($"Error adding inventory: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task BulkQueueToMilkRun()
+    {
+        // Only inventory lines that have allocations can be queued
+        var eligibleLines = selectedInventory
+            .Where(il => il.QuantityAllocated > 0)
+            .ToList();
+
+        if (eligibleLines.Count == 0)
+        {
+            Snackbar.Add("No selected inventory lines have allocations to queue.", Severity.Warning);
+            return;
+        }
+
+        var lines = eligibleLines.Select(il => new BulkActionLine
+        {
+            InventoryLine = il,
+            DisplayLabel = il.SourceWorkOrderNumber,
+            DisplayToolCode = il.Tool?.ToolCode ?? "",
+            MaxQuantity = il.QuantityAllocated,
+            Quantity = il.QuantityAllocated
+        }).ToList();
+
+        var parameters = new DialogParameters
+        {
+            ["Lines"] = lines,
+            ["ActionType"] = "InventoryMilkRun"
+        };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Medium, FullWidth = true };
+        var dialog = await DialogService.ShowAsync<Dialogs.BulkActionDialog>("Queue to Milk Run", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is List<BulkActionLine> confirmedLines)
+        {
+            try
+            {
+                foreach (var line in confirmedLines)
+                {
+                    var inv = line.InventoryLine!;
+
+                    // Find INVENTORY allocations for this inventory line
+                    var allocations = await DbContext.Allocations
+                        .Include(a => a.ReleaseLineItem)
+                        .Where(a => a.InventoryLineId == inv.Id && a.SourceType == "INVENTORY")
+                        .ToListAsync();
+
+                    var qtyRemaining = line.Quantity;
+                    foreach (var alloc in allocations)
+                    {
+                        if (qtyRemaining <= 0) break;
+
+                        // Check if already queued for this allocation from this inventory
+                        var alreadyQueued = await DbContext.MilkRunItems
+                            .AnyAsync(m => m.ReleaseLineItemId == alloc.ReleaseLineItemId
+                                && m.ToolId == inv.ToolId
+                                && m.WorkOrderNumber == "INV"
+                                && m.Status == "QUEUED");
+                        if (alreadyQueued) continue;
+
+                        var qtyToQueue = Math.Min(alloc.Quantity, qtyRemaining);
+                        DbContext.MilkRunItems.Add(new MilkRunItem
+                        {
+                            ReleaseLineItemId = alloc.ReleaseLineItemId,
+                            WorkOrderNumber = "INV",
+                            WorkOrderId = null,
+                            ToolId = inv.ToolId,
+                            Quantity = qtyToQueue,
+                            Method = "MILK_RUN",
+                            Status = "QUEUED",
+                            StagedDate = DateTime.UtcNow
+                        });
+                        qtyRemaining -= qtyToQueue;
+                    }
+                }
+
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Queued {confirmedLines.Count} inventory line(s) to Milk Run.", Severity.Success);
+                selectedInventory.Clear();
+                await LoadInventory();
+            }
+            catch (Exception ex)
+            {
+                DbContext.ChangeTracker.Clear();
+                Snackbar.Add($"Error queuing to milk run: {ex.Message}", Severity.Error);
+                await LoadInventory();
             }
         }
     }

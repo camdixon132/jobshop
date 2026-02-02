@@ -6,6 +6,8 @@
 @using MudBlazor
 @inject ApplicationDbContext DbContext
 @inject ISnackbar Snackbar
+@inject IWebHostEnvironment Env
+@inject NavigationManager Navigation
 @rendermode InteractiveServer
 
 @if (loading)
@@ -232,6 +234,206 @@ else
             </tbody>
         </MudSimpleTable>
     }
+
+    @* ── Cross-Reference: Master Tool Data ── *@
+    @if (masterTool != null)
+    {
+        <MudDivider Class="my-6" />
+        <MudText Typo="Typo.h5" GutterBottom="true" Color="Color.Primary">Master Tool Data</MudText>
+        <MudText Typo="Typo.subtitle1" GutterBottom="true">@masterTool.PartNumber @(masterTool.Revision != null ? $"Rev {masterTool.Revision}" : "")</MudText>
+
+        <MudStack Row="true" Spacing="4" Class="mb-2" Wrap="Wrap.Wrap">
+            <MudText Typo="Typo.body2"><strong>Die Type:</strong> @(masterTool.DieType ?? "—")</MudText>
+            <MudText Typo="Typo.body2"><strong>Type:</strong> @(masterTool.Type ?? "—")</MudText>
+            <MudText Typo="Typo.body2"><strong>Material:</strong> @masterTool.MaterialType</MudText>
+            @if (masterTool.SteamGrooveCount.HasValue)
+            {
+                <MudText Typo="Typo.body2"><strong>Steam Grooves:</strong> @(masterTool.SteamGrooveCount)SG</MudText>
+            }
+            @if (!string.IsNullOrEmpty(masterTool.AdditionalFeatures))
+            {
+                <MudText Typo="Typo.body2"><strong>Features:</strong> @masterTool.AdditionalFeatures</MudText>
+            }
+        </MudStack>
+
+        @* Dimensions & Stock *@
+        <MudText Typo="Typo.h6" Class="mt-4 mb-2">Dimensions & Stock</MudText>
+        <MudGrid Class="mb-4">
+            <MudItem xs="12">
+                <MudPaper Class="pa-3">
+                    <MudStack Row="true" Spacing="4" Justify="Justify.SpaceEvenly" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Finish OD (mm)</MudText>
+                            <MudText Typo="Typo.h6">@(masterTool.FinishOdMm.HasValue ? $"{masterTool.FinishOdMm.Value:F3}" : "—")</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Finish Length (mm)</MudText>
+                            <MudText Typo="Typo.h6">@(masterTool.FinishLengthMm.HasValue ? $"{masterTool.FinishLengthMm.Value:F3}" : "—")</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Finish OD (in)</MudText>
+                            <MudText Typo="Typo.h6">@(masterTool.FinishOdIn.HasValue ? $"{masterTool.FinishOdIn.Value:F4}" : "—")</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Finish Length (in)</MudText>
+                            <MudText Typo="Typo.h6">@(masterTool.FinishLengthIn.HasValue ? $"{masterTool.FinishLengthIn.Value:F4}" : "—")</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Stock OD</MudText>
+                            <MudText Typo="Typo.h6" Color="Color.Primary">@(masterTool.StockOd.HasValue ? $"{masterTool.StockOd.Value:F3}" : "—")</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Stock Length</MudText>
+                            <MudText Typo="Typo.h6" Color="Color.Primary">@(masterTool.StockLength.HasValue ? $"{masterTool.StockLength.Value:F3}" : "—")</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Stock Weight</MudText>
+                            <MudText Typo="Typo.h6" Color="Color.Primary">@(masterTool.StockWeight.HasValue ? $"{masterTool.StockWeight.Value:F0} lbs" : "—")</MudText>
+                        </MudStack>
+                    </MudStack>
+                </MudPaper>
+            </MudItem>
+        </MudGrid>
+
+        @* Price Breaks (read-only) *@
+        <MudText Typo="Typo.h6" Class="mt-4 mb-2">Price Breaks</MudText>
+        @if (mtPriceBreaks.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">No price breaks defined.</MudAlert>
+        }
+        else
+        {
+            <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+                <thead>
+                    <tr>
+                        <th>Quantity</th>
+                        <th>Unit Price</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var pb in mtPriceBreaks.OrderBy(p => p.Quantity))
+                    {
+                        <tr>
+                            <td>@pb.Quantity pc</td>
+                            <td>$@pb.Price.ToString("F2")</td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+
+        @* Costs *@
+        <MudText Typo="Typo.h6" Class="mt-4 mb-2">Costs</MudText>
+        <MudPaper Class="pa-3 mb-4">
+            <MudStack Row="true" Spacing="6" Wrap="Wrap.Wrap">
+                <MudStack Spacing="0">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Material</MudText>
+                    <MudText Typo="Typo.body1">@masterTool.MaterialType</MudText>
+                </MudStack>
+                <MudStack Spacing="0">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Blades Cost</MudText>
+                    <MudText Typo="Typo.body1">@(masterTool.BladesCost.HasValue ? $"${masterTool.BladesCost.Value:F2}" : "—")</MudText>
+                </MudStack>
+                @if (masterTool.StockWeight.HasValue && mtMaterial != null)
+                {
+                    var stockCost = masterTool.StockWeight.Value * mtMaterial.StockCostPerLb;
+                    var htCost = masterTool.StockWeight.Value * mtMaterial.HeatTreatCostPerLb;
+                    var totalMaterial = stockCost + htCost + (masterTool.BladesCost ?? 0m);
+
+                    <MudStack Spacing="0">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Stock Cost (@masterTool.MaterialType at @($"${mtMaterial.StockCostPerLb:F2}")/lb)</MudText>
+                        <MudText Typo="Typo.body1">@($"${stockCost:F2}")</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Heat Treat Cost (@masterTool.MaterialType at @($"${mtMaterial.HeatTreatCostPerLb:F2}")/lb)</MudText>
+                        <MudText Typo="Typo.body1">@($"${htCost:F2}")</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Total Material Cost</MudText>
+                        <MudText Typo="Typo.body1" Color="Color.Primary">
+                            @($"${totalMaterial:F2}")
+                        </MudText>
+                    </MudStack>
+                }
+                else if (masterTool.StockWeight.HasValue && mtMaterial == null)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">
+                        Material type '@masterTool.MaterialType' not found in settings.
+                    </MudAlert>
+                }
+            </MudStack>
+        </MudPaper>
+
+        @* Quote Information *@
+        <MudText Typo="Typo.h6" Class="mt-4 mb-2">Quote Information</MudText>
+        <MudPaper Class="pa-3 mb-4">
+            <MudStack Row="true" Spacing="6" Wrap="Wrap.Wrap">
+                <MudStack Spacing="0">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Quote Number</MudText>
+                    <MudText Typo="Typo.body1">@(masterTool.QuoteNumber ?? "—")</MudText>
+                </MudStack>
+                <MudStack Spacing="0">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Quote Date</MudText>
+                    <MudText Typo="Typo.body1">@(masterTool.QuoteDate?.ToString("MM/dd/yyyy") ?? "—")</MudText>
+                </MudStack>
+                <MudStack Spacing="0">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Quoted By</MudText>
+                    <MudText Typo="Typo.body1">@(masterTool.QuotedBy ?? "—")</MudText>
+                </MudStack>
+                <MudStack Spacing="0">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">PO Received</MudText>
+                    @if (masterTool.PoReceived)
+                    {
+                        <MudChip T="string" Color="Color.Success" Size="Size.Small">Yes</MudChip>
+                    }
+                    else
+                    {
+                        <MudChip T="string" Color="Color.Default" Size="Size.Small">No</MudChip>
+                    }
+                </MudStack>
+            </MudStack>
+        </MudPaper>
+
+        @* Documents (read-only) *@
+        <MudText Typo="Typo.h6" Class="mt-4 mb-2">Documents</MudText>
+        @if (mtDocuments.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">No documents attached.</MudAlert>
+        }
+        else
+        {
+            <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+                <thead>
+                    <tr>
+                        <th>File Name</th>
+                        <th>Type</th>
+                        <th>Description</th>
+                        <th>Uploaded</th>
+                        <th style="width: 80px">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var doc in mtDocuments.OrderBy(d => d.DocumentType).ThenBy(d => d.FileName))
+                    {
+                        <tr>
+                            <td>@doc.FileName</td>
+                            <td><MudChip T="string" Size="Size.Small" Color="@GetMtDocTypeColor(doc.DocumentType)">@doc.DocumentType</MudChip></td>
+                            <td>@(doc.Description ?? "—")</td>
+                            <td>@doc.UploadDate.ToLocalTime().ToString("MM/dd/yyyy")</td>
+                            <td>
+                                <MudTooltip Text="Open">
+                                    <MudIconButton Icon="@Icons.Material.Filled.OpenInNew"
+                                                   Size="Size.Small"
+                                                   Color="Color.Primary"
+                                                   OnClick="@(() => OpenMtDocument(doc))" />
+                                </MudTooltip>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+    }
 }
 
 @code {
@@ -248,6 +450,12 @@ else
     private List<ReleaseLineItem> openReleaseLines = new();
     private List<MilkRunItem> milkRunItems = new();
     private List<WOFlowEvent> shipEvents = new();
+
+    // Cross-reference: MasterTool data
+    private MasterTool? masterTool;
+    private MaterialType? mtMaterial;
+    private List<MasterToolPriceBreak> mtPriceBreaks = new();
+    private List<MasterToolDocument> mtDocuments = new();
 
     protected override async Task OnInitializedAsync()
     {
@@ -301,6 +509,21 @@ else
             var summaries = await KanbanCalculator.HydrateToolSummaries(DbContext);
             summary = summaries.GetValueOrDefault(ToolId, new ToolSummary());
 
+            // Cross-reference: find matching MasterTool
+            var allMasterTools = await DbContext.MasterTools
+                .Include(mt => mt.PriceBreaks)
+                .Include(mt => mt.Documents)
+                .ToListAsync();
+            masterTool = allMasterTools.FirstOrDefault(mt =>
+                mt.PartNumber.Trim().StartsWith(tool.ToolCode.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (masterTool != null)
+            {
+                mtPriceBreaks = masterTool.PriceBreaks.ToList();
+                mtDocuments = masterTool.Documents.ToList();
+                mtMaterial = await DbContext.MaterialTypes
+                    .FirstOrDefaultAsync(m => m.Name == masterTool.MaterialType);
+            }
+
             // Indicator
             if (summary.InHouse < summary.Released)
                 indicatorColor = Color.Error;
@@ -320,4 +543,21 @@ else
         }
     }
 
+    private void OpenMtDocument(MasterToolDocument doc)
+    {
+        var url = $"{Navigation.BaseUri}api/documents/{doc.Id}";
+        Navigation.NavigateTo(url, forceLoad: true);
+    }
+
+    private static Color GetMtDocTypeColor(string docType)
+    {
+        return docType switch
+        {
+            "Blueprint" => Color.Info,
+            "Document" => Color.Secondary,
+            "Spreadsheet" => Color.Success,
+            "Image" => Color.Warning,
+            _ => Color.Default
+        };
+    }
 }

@@ -1,5 +1,7 @@
 @using CncJobShop.Domain.Entities
 @using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Helpers
+@using CncJobShop.Web.Models
 @using Microsoft.EntityFrameworkCore
 @using MudBlazor
 @using CncJobShop.Web.Components.Dialogs
@@ -268,6 +270,228 @@ else
             </tbody>
         </MudSimpleTable>
     }
+
+    @* ── Cross-Reference: Kanban Data ── *@
+    @if (kanbanTool != null)
+    {
+        <MudDivider Class="my-6" />
+        <MudText Typo="Typo.h5" GutterBottom="true" Color="Color.Primary">Kanban Data</MudText>
+        <MudText Typo="Typo.subtitle1" GutterBottom="true">@kanbanTool.ToolCode — @kanbanTool.Description</MudText>
+
+        <MudStack Row="true" Spacing="4" Class="mb-2">
+            <MudText Typo="Typo.body2"><strong>GKN Job #:</strong> @(kanbanTool.JobNumber ?? "—")</MudText>
+            <MudText Typo="Typo.body2"><strong>QB Job #:</strong> @(kanbanTool.QbJobNumber ?? "—")</MudText>
+        </MudStack>
+
+        @* Summary cards *@
+        <MudGrid Class="mb-4">
+            <MudItem xs="12">
+                <MudPaper Class="pa-3">
+                    <MudStack Row="true" Spacing="4" Justify="Justify.SpaceEvenly" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Min</MudText>
+                            <MudText Typo="Typo.h6">@kanbanTool.MinStockPolicy</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Max</MudText>
+                            <MudText Typo="Typo.h6">@kanbanTool.MaxStock</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">In Process</MudText>
+                            <MudText Typo="Typo.h6">@kanbanSummary.InProcess</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Inventory</MudText>
+                            <MudText Typo="Typo.h6">@kanbanSummary.Inventory</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Milk Run</MudText>
+                            <MudText Typo="Typo.h6">@kanbanSummary.MilkRun</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Released</MudText>
+                            <MudText Typo="Typo.h6">@kanbanSummary.Released</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">In House</MudText>
+                            <MudText Typo="Typo.h6" Color="@kbIndicatorColor">@kanbanSummary.InHouse</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Shipped</MudText>
+                            <MudText Typo="Typo.h6">@kanbanSummary.Shipped</MudText>
+                        </MudStack>
+                    </MudStack>
+                </MudPaper>
+            </MudItem>
+        </MudGrid>
+
+        @* Active Work Orders *@
+        <MudText Typo="Typo.h6" Class="mt-4 mb-2">Active Work Orders</MudText>
+        @if (kbActiveWorkOrders.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true">No active work orders.</MudAlert>
+        }
+        else
+        {
+            <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+                <thead>
+                    <tr>
+                        <th>WO #</th>
+                        <th>Qty Planned</th>
+                        <th>Remaining</th>
+                        <th>Stage</th>
+                        <th>Stage Date</th>
+                        <th>Due Date</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var wo in kbActiveWorkOrders)
+                    {
+                        <tr>
+                            <td>@wo.WorkOrderNumber</td>
+                            <td>@wo.QuantityPlanned</td>
+                            <td>@wo.QuantityRemaining</td>
+                            <td>@(wo.Stage ?? "—")</td>
+                            <td>@(wo.StageDate?.ToString("MM/dd/yyyy") ?? "—")</td>
+                            <td>@(wo.DueDate?.ToString("MM/dd/yyyy") ?? "—")</td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+
+        @* Inventory *@
+        <MudText Typo="Typo.h6" Class="mt-4 mb-2">Inventory</MudText>
+        @if (kbInventoryLines.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true">No inventory on hand.</MudAlert>
+        }
+        else
+        {
+            <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+                <thead>
+                    <tr>
+                        <th>Source WO</th>
+                        <th>Quantity</th>
+                        <th>Available</th>
+                        <th>Date</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var inv in kbInventoryLines)
+                    {
+                        <tr>
+                            <td>@inv.SourceWorkOrderNumber</td>
+                            <td>@inv.Quantity</td>
+                            <td>@inv.QuantityAvailable</td>
+                            <td>@inv.InvTimestamp.ToString("MM/dd/yyyy")</td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+
+        @* Open Releases *@
+        <MudText Typo="Typo.h6" Class="mt-4 mb-2">Open Releases</MudText>
+        @if (kbOpenReleaseLines.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true">No open releases.</MudAlert>
+        }
+        else
+        {
+            <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+                <thead>
+                    <tr>
+                        <th>Release #</th>
+                        <th>Customer</th>
+                        <th>Qty Ordered</th>
+                        <th>Qty Shipped</th>
+                        <th>Qty Remaining</th>
+                        <th>Due Date</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var rl in kbOpenReleaseLines)
+                    {
+                        <tr>
+                            <td>@rl.Release.ReleaseNumber</td>
+                            <td>@rl.Release.PurchaseOrder.CustomerName</td>
+                            <td>@rl.QuantityOrdered</td>
+                            <td>@rl.QuantityShipped</td>
+                            <td>@rl.QuantityRemaining</td>
+                            <td>@rl.Release.DueDate.ToString("MM/dd/yyyy")</td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+
+        @* Milk Run (Staged) *@
+        <MudText Typo="Typo.h6" Class="mt-4 mb-2">Milk Run (Staged)</MudText>
+        @if (kbMilkRunItems.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true">No items staged.</MudAlert>
+        }
+        else
+        {
+            <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+                <thead>
+                    <tr>
+                        <th>WO #</th>
+                        <th>Release #</th>
+                        <th>Quantity</th>
+                        <th>Staged Date</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var mr in kbMilkRunItems)
+                    {
+                        <tr>
+                            <td>@mr.WorkOrderNumber</td>
+                            <td>@(mr.ReleaseLineItem?.Release?.ReleaseNumber ?? "—")</td>
+                            <td>@mr.Quantity</td>
+                            <td>@mr.StagedDate.ToString("MM/dd/yyyy")</td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+
+        @* Shipment History *@
+        <MudText Typo="Typo.h6" Class="mt-4 mb-2">Shipment History</MudText>
+        @if (kbShipEvents.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true">No shipments recorded.</MudAlert>
+        }
+        else
+        {
+            <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>WO #</th>
+                        <th>Release #</th>
+                        <th>Qty</th>
+                        <th>Method</th>
+                        <th>Tracking #</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var ev in kbShipEvents)
+                    {
+                        <tr>
+                            <td>@ev.Timestamp.ToString("MM/dd/yyyy")</td>
+                            <td>@ev.WorkOrderNumber</td>
+                            <td>@(ev.ReleaseNumber ?? "—")</td>
+                            <td>@ev.Quantity</td>
+                            <td>@(ev.Method ?? "—")</td>
+                            <td>@(ev.TrackingNumber ?? "—")</td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+    }
 }
 
 @code {
@@ -280,6 +504,16 @@ else
     private List<MasterToolDocument> documents = new();
     private bool loading = true;
     private bool uploading = false;
+
+    // Cross-reference: Kanban data
+    private Tool? kanbanTool;
+    private ToolSummary kanbanSummary = new();
+    private Color kbIndicatorColor = Color.Default;
+    private List<WorkOrder> kbActiveWorkOrders = new();
+    private List<InventoryLine> kbInventoryLines = new();
+    private List<ReleaseLineItem> kbOpenReleaseLines = new();
+    private List<MilkRunItem> kbMilkRunItems = new();
+    private List<WOFlowEvent> kbShipEvents = new();
 
     protected override async Task OnInitializedAsync()
     {
@@ -303,6 +537,51 @@ else
 
                 material = await DbContext.MaterialTypes
                     .FirstOrDefaultAsync(m => m.Name == tool.MaterialType);
+
+                // Cross-reference: find matching Kanban Tool (client-side eval
+                // because StartsWith(col, OrdinalIgnoreCase) can't translate to SQL)
+                var allTools = await DbContext.Tools.ToListAsync();
+                kanbanTool = allTools.FirstOrDefault(t =>
+                    tool.PartNumber.Trim().StartsWith(t.ToolCode.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (kanbanTool != null)
+                {
+                    kbActiveWorkOrders = await DbContext.WorkOrders
+                        .Where(wo => wo.ToolId == kanbanTool.Id && wo.Status == "ACTIVE")
+                        .OrderBy(wo => wo.CreatedDate).ToListAsync();
+                    kbInventoryLines = await DbContext.InventoryLines
+                        .Where(il => il.ToolId == kanbanTool.Id)
+                        .OrderBy(il => il.InvTimestamp).ToListAsync();
+                    kbOpenReleaseLines = await DbContext.ReleaseLineItems
+                        .Include(rli => rli.Release).ThenInclude(r => r.PurchaseOrder)
+                        .Where(rli => rli.ToolId == kanbanTool.Id &&
+                            (rli.Release.Status == "OPEN" || rli.Release.Status == "PARTIAL"))
+                        .OrderBy(rli => rli.Release.DueDate).ToListAsync();
+                    kbMilkRunItems = await DbContext.MilkRunItems
+                        .Include(m => m.ReleaseLineItem).ThenInclude(rli => rli.Release)
+                        .Where(m => m.ToolId == kanbanTool.Id && m.Status == "QUEUED")
+                        .OrderBy(m => m.StagedDate).ToListAsync();
+                    kbShipEvents = await DbContext.WOFlowEvents
+                        .Where(e => e.ToolId == kanbanTool.Id && e.EventType == "Ship")
+                        .OrderByDescending(e => e.Timestamp).ToListAsync();
+
+                    // Hydrate calculated properties
+                    await KanbanCalculator.HydrateWorkOrders(DbContext, kbActiveWorkOrders);
+                    await KanbanCalculator.HydrateInventoryLines(DbContext, kbInventoryLines);
+                    await KanbanCalculator.HydrateReleaseLineItems(DbContext, kbOpenReleaseLines);
+
+                    // Build summary
+                    var summaries = await KanbanCalculator.HydrateToolSummaries(DbContext);
+                    kanbanSummary = summaries.GetValueOrDefault(kanbanTool.Id, new ToolSummary());
+
+                    // Indicator color
+                    if (kanbanSummary.InHouse < kanbanSummary.Released)
+                        kbIndicatorColor = Color.Error;
+                    else if (!kanbanTool.IsOrderPolicy() && kanbanTool.GetNumericMinStock() > 0 &&
+                             kanbanSummary.InHouse < kanbanSummary.Released + kanbanTool.GetNumericMinStock())
+                        kbIndicatorColor = Color.Warning;
+                    else
+                        kbIndicatorColor = Color.Default;
+                }
             }
         }
         catch (Exception ex)
