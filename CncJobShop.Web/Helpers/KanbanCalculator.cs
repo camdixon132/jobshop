@@ -88,11 +88,19 @@ namespace CncJobShop.Web.Helpers
                 .Select(g => new { WorkOrderId = g.Key, Total = g.Sum(a => a.Quantity) })
                 .ToDictionaryAsync(x => x.WorkOrderId, x => x.Total);
 
+            // Milk run queued quantities grouped by WorkOrderId
+            var milkRunQueued = await db.MilkRunItems
+                .Where(m => m.Status == "QUEUED" && m.WorkOrderId != null && woIds.Contains(m.WorkOrderId.Value))
+                .GroupBy(m => m.WorkOrderId!.Value)
+                .Select(g => new { WorkOrderId = g.Key, Total = g.Sum(m => m.Quantity) })
+                .ToDictionaryAsync(x => x.WorkOrderId, x => x.Total);
+
             foreach (var wo in woList)
             {
                 wo.QuantityShipped = flowDict.GetValueOrDefault((wo.Id, "Ship"));
                 wo.QuantityToInventory = flowDict.GetValueOrDefault((wo.Id, "Inventory"));
-                wo.QuantityRemaining = wo.QuantityPlanned - wo.QuantityShipped - wo.QuantityToInventory;
+                wo.QuantityOnMilkRun = milkRunQueued.GetValueOrDefault(wo.Id);
+                wo.QuantityRemaining = wo.QuantityPlanned - wo.QuantityShipped - wo.QuantityToInventory - wo.QuantityOnMilkRun;
                 wo.QuantityAllocated = allocated.GetValueOrDefault(wo.Id);
                 wo.QuantityAvailable = wo.QuantityRemaining - wo.QuantityAllocated;
             }

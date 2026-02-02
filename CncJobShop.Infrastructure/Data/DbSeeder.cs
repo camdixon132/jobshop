@@ -78,7 +78,7 @@ namespace CncJobShop.Infrastructure.Data
             // ── 2. Purchase Order ──────────────────────────────────────────
             var po = new PurchaseOrder
             {
-                PoNumber = "GKN-2024-001",
+                QbNumber = "GKN-2024-001",
                 CustomerName = "GKN Automotive",
                 ValidFrom = new DateTime(2024, 1, 15, 0, 0, 0, DateTimeKind.Utc),
                 ValidUntil = new DateTime(2025, 12, 31, 0, 0, 0, DateTimeKind.Utc),
@@ -481,7 +481,7 @@ namespace CncJobShop.Infrastructure.Data
 
             Console.WriteLine("Seeded database successfully:");
             Console.WriteLine($"  {tools.Count} Tools");
-            Console.WriteLine($"  1 Purchase Order ({po.PoNumber})");
+            Console.WriteLine($"  1 Purchase Order ({po.QbNumber})");
             Console.WriteLine($"  3 Releases (R-2024-0015 PARTIAL, R-2024-0022 OPEN, R-2024-0031 OPEN)");
             Console.WriteLine($"  7 Release Line Items");
             Console.WriteLine($"  5 Work Orders (W213-1, W213-2, W214-1, W214-2, W215-1)");

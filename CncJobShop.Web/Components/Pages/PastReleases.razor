@@ -54,7 +54,7 @@
             <SelectColumn T="Release" />
             <HierarchyColumn T="Release" />
             <PropertyColumn Property="x => x.ReleaseNumber" Title="Release #" />
-            <PropertyColumn Property="x => x.PurchaseOrder.PoNumber" Title="PO #" />
+            <PropertyColumn Property="x => x.PurchaseOrder.QbNumber" Title="QB #" />
             <PropertyColumn Property="x => x.PurchaseOrder.CustomerName" Title="Customer" />
             <PropertyColumn Property="x => x.ReleaseDate" Title="Release Date" Format="yyyy-MM-dd" />
             <PropertyColumn Property="x => x.DueDate" Title="Due Date" Format="yyyy-MM-dd" />
@@ -157,7 +157,7 @@
             var search = searchString.ToLower();
             result = result.Where(r =>
                 (r.ReleaseNumber?.ToLower().Contains(search) ?? false) ||
-                (r.PurchaseOrder?.PoNumber?.ToLower().Contains(search) ?? false) ||
+                (r.PurchaseOrder?.QbNumber?.ToLower().Contains(search) ?? false) ||
                 (r.PurchaseOrder?.CustomerName?.ToLower().Contains(search) ?? false));
         }
 

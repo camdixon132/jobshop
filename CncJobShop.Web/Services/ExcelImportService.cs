@@ -154,7 +154,7 @@ namespace CncJobShop.Web.Services
             {
                 var po = new PurchaseOrder
                 {
-                    PoNumber = jobNum,
+                    QbNumber = jobNum,
                     CustomerName = "GKN Automotive",
                     ValidFrom = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc),
                     ValidUntil = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc),

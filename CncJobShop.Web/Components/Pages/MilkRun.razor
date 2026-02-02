@@ -26,11 +26,6 @@
                       Immediate="true"
                       DebounceInterval="300"
                       ValueChanged="@((string s) => { searchString = s; FilterItems(); })" />
-        <MudSelect T="string" Label="Status" Value="@statusFilter" ValueChanged="@((string s) => { statusFilter = s; FilterItems(); })" Style="width: 150px;">
-            <MudSelectItem Value="@("All")">All</MudSelectItem>
-            <MudSelectItem Value="@("QUEUED")">Queued</MudSelectItem>
-            <MudSelectItem Value="@("SHIPPED")">Shipped</MudSelectItem>
-        </MudSelect>
         <MudSelect T="string" Label="Method" Value="@methodFilter" ValueChanged="@((string s) => { methodFilter = s; FilterItems(); })" Style="width: 150px;">
             <MudSelectItem Value="@("All")">All</MudSelectItem>
             <MudSelectItem Value="@("MILK_RUN")">Milk Run</MudSelectItem>
@@ -38,13 +33,37 @@
         </MudSelect>
     </MudStack>
 
+    <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Class="mb-2">
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Success"
+                   StartIcon="@Icons.Material.Filled.LocalShipping"
+                   Disabled="@(!HasSelection)"
+                   OnClick="BulkShipItems">
+            Ship Selected
+        </MudButton>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Error"
+                   StartIcon="@Icons.Material.Filled.Delete"
+                   Disabled="@(!HasSelection)"
+                   OnClick="BulkDeleteItems">
+            Delete Selected
+        </MudButton>
+        @if (HasSelection)
+        {
+            <MudText Typo="Typo.body2">@selectedItems.Count item(s) selected</MudText>
+        }
+    </MudStack>
+
     <MudDataGrid T="MilkRunItem"
                  Items="@filteredItems"
+                 MultiSelection="true"
+                 @bind-SelectedItems="selectedItems"
                  Dense="true"
                  Hover="true"
                  Loading="@loading"
                  RowsPerPage="100">
         <Columns>
+            <SelectColumn T="MilkRunItem" />
             <PropertyColumn Property="x => x.ReleaseLineItem.Release.ReleaseNumber" Title="Release #" />
             <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
             <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
@@ -59,32 +78,16 @@
                     </MudChip>
                 </CellTemplate>
             </TemplateColumn>
-            <TemplateColumn Title="Status" SortBy="@(new Func<MilkRunItem, object>(x => x.Status ?? ""))">
-                <CellTemplate>
-                    <MudChip T="string"
-                             Color="@(context.Item.Status == "QUEUED" ? Color.Info : Color.Success)"
-                             Size="Size.Small">
-                        @context.Item.Status
-                    </MudChip>
-                </CellTemplate>
-            </TemplateColumn>
             <PropertyColumn Property="x => x.StagedDate" Title="Staged" Format="yyyy-MM-dd" />
             <TemplateColumn Title="Actions" StickyRight="true">
                 <CellTemplate>
-                    @if (context.Item.Status == "QUEUED")
-                    {
-                        <MudButton Variant="Variant.Outlined"
-                                   Color="Color.Success"
-                                   Size="Size.Small"
-                                   StartIcon="@Icons.Material.Filled.LocalShipping"
-                                   OnClick="@(() => ShipItem(context.Item))">
-                            Ship
-                        </MudButton>
-                    }
-                    else
-                    {
-                        <MudText Typo="Typo.body2" Color="Color.Success">Shipped</MudText>
-                    }
+                    <MudButton Variant="Variant.Outlined"
+                               Color="Color.Success"
+                               Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.LocalShipping"
+                               OnClick="@(() => ShipItem(context.Item))">
+                        Ship
+                    </MudButton>
                 </CellTemplate>
             </TemplateColumn>
         </Columns>
@@ -104,9 +107,10 @@
 @code {
     private List<MilkRunItem> milkRunItems = new();
     private List<MilkRunItem> filteredItems = new();
+    private HashSet<MilkRunItem> selectedItems = new();
+    private bool HasSelection => selectedItems.Count > 0;
     private bool loading = true;
     private string searchString = "";
-    private string statusFilter = "All";
     private string methodFilter = "All";
 
     protected override async Task OnInitializedAsync()
@@ -120,6 +124,7 @@
         try
         {
             milkRunItems = await DbContext.MilkRunItems
+                .Where(m => m.Status == "QUEUED")
                 .Include(m => m.ReleaseLineItem)
                     .ThenInclude(rli => rli.Release)
                 .Include(m => m.Tool)
@@ -141,9 +146,6 @@
     private void FilterItems()
     {
         var result = milkRunItems.AsEnumerable();
-
-        if (statusFilter != "All")
-            result = result.Where(m => m.Status == statusFilter);
 
         if (methodFilter != "All")
             result = result.Where(m => m.Method == methodFilter);
@@ -243,6 +245,149 @@
                 var msg = ex.InnerException?.Message ?? ex.Message;
                 Snackbar.Add($"Error shipping: {msg}", Severity.Error);
             }
+        }
+    }
+
+    private async Task BulkShipItems()
+    {
+        var queuedItems = selectedItems.Where(i => i.Status == "QUEUED").ToList();
+        if (queuedItems.Count == 0)
+        {
+            Snackbar.Add("No queued items selected to ship.", Severity.Warning);
+            return;
+        }
+
+        bool? confirm = await DialogService.ShowMessageBox(
+            "Confirm Bulk Shipment",
+            $"Ship {queuedItems.Count} queued item(s)?",
+            yesText: "Ship All",
+            cancelText: "Cancel");
+
+        if (confirm != true) return;
+
+        try
+        {
+            var affectedWorkOrderIds = new HashSet<int>();
+            var affectedReleaseIds = new HashSet<int>();
+
+            foreach (var item in queuedItems)
+            {
+                item.Status = "SHIPPED";
+
+                var releaseId = item.ReleaseLineItem?.ReleaseId ?? item.ReleaseLineItem?.Release?.Id;
+
+                var flowEvent = new WOFlowEvent
+                {
+                    EventType = "Ship",
+                    WorkOrderNumber = item.WorkOrderNumber,
+                    WorkOrderId = item.WorkOrderId,
+                    ToolId = item.ToolId,
+                    ReleaseId = releaseId,
+                    ReleaseNumber = item.ReleaseLineItem?.Release?.ReleaseNumber,
+                    Quantity = item.Quantity,
+                    Method = item.Method,
+                    Timestamp = DateTime.UtcNow,
+                    Notes = "Shipped from milk run staging (bulk)"
+                };
+
+                DbContext.WOFlowEvents.Add(flowEvent);
+
+                // Consume the allocation that backs this milk run item
+                var allocation = await DbContext.Allocations
+                    .FirstOrDefaultAsync(a => a.ReleaseLineItemId == item.ReleaseLineItemId
+                        && a.WorkOrderId == item.WorkOrderId);
+
+                if (allocation != null)
+                {
+                    if (allocation.Quantity <= item.Quantity)
+                    {
+                        DbContext.Allocations.Remove(allocation);
+                    }
+                    else
+                    {
+                        allocation.Quantity -= item.Quantity;
+                    }
+                }
+
+                if (item.WorkOrderId.HasValue)
+                    affectedWorkOrderIds.Add(item.WorkOrderId.Value);
+                if (releaseId.HasValue)
+                    affectedReleaseIds.Add(releaseId.Value);
+            }
+
+            // Check if any affected WOs are fully consumed
+            // Group shipped quantities by WorkOrderId
+            var shippedByWo = queuedItems
+                .Where(i => i.WorkOrderId.HasValue)
+                .GroupBy(i => i.WorkOrderId!.Value)
+                .ToDictionary(g => g.Key, g => g.Sum(i => i.Quantity));
+
+            foreach (var woId in affectedWorkOrderIds)
+            {
+                var wo = await DbContext.WorkOrders.FindAsync(woId);
+                if (wo != null && wo.Status == "ACTIVE")
+                {
+                    await KanbanCalculator.HydrateWorkOrders(DbContext, new[] { wo });
+                    var shippedQty = shippedByWo.GetValueOrDefault(woId, 0);
+                    if (wo.QuantityRemaining - shippedQty <= 0)
+                    {
+                        wo.Status = "COMPLETED";
+                        wo.DoneDisposition = "Shipped";
+                        wo.DoneDate = DateTime.UtcNow;
+                    }
+                }
+            }
+
+            await DbContext.SaveChangesAsync();
+
+            // Update release statuses
+            if (affectedReleaseIds.Count > 0)
+            {
+                await UpdateReleaseStatuses(affectedReleaseIds);
+                await DbContext.SaveChangesAsync();
+            }
+
+            Snackbar.Add($"Shipped {queuedItems.Count} item(s)!", Severity.Success);
+            selectedItems.Clear();
+            await LoadItems();
+        }
+        catch (Exception ex)
+        {
+            var msg = ex.InnerException?.Message ?? ex.Message;
+            Snackbar.Add($"Error during bulk ship: {msg}", Severity.Error);
+        }
+    }
+
+    private async Task BulkDeleteItems()
+    {
+        var queuedItems = selectedItems.Where(i => i.Status == "QUEUED").ToList();
+        if (queuedItems.Count == 0)
+        {
+            Snackbar.Add("No queued items selected to delete.", Severity.Warning);
+            return;
+        }
+
+        bool? confirm = await DialogService.ShowMessageBox(
+            "Confirm Bulk Delete",
+            $"Delete {queuedItems.Count} queued item(s)? Allocations will remain intact.",
+            yesText: "Delete All",
+            cancelText: "Cancel");
+
+        if (confirm != true) return;
+
+        try
+        {
+            DbContext.MilkRunItems.RemoveRange(queuedItems);
+            await DbContext.SaveChangesAsync();
+
+            Snackbar.Add($"Deleted {queuedItems.Count} item(s).", Severity.Success);
+            selectedItems.Clear();
+            await LoadItems();
+        }
+        catch (Exception ex)
+        {
+            var msg = ex.InnerException?.Message ?? ex.Message;
+            Snackbar.Add($"Error during bulk delete: {msg}", Severity.Error);
         }
     }
 

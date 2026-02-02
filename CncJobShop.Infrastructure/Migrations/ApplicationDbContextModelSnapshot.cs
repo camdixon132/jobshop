@@ -363,7 +363,7 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.Property<string>("Notes")
                         .HasColumnType("text");
 
-                    b.Property<string>("PoNumber")
+                    b.Property<string>("QbNumber")
                         .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
@@ -381,7 +381,7 @@ namespace CncJobShop.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("PoNumber")
+                    b.HasIndex("QbNumber")
                         .IsUnique();
 
                     b.HasIndex("Status");

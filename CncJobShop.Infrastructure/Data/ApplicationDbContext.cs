@@ -107,8 +107,8 @@ namespace CncJobShop.Infrastructure.Data
             // Configure PurchaseOrder entity
             modelBuilder.Entity<PurchaseOrder>(entity =>
             {
-                // PO Number must be unique
-                entity.HasIndex(po => po.PoNumber).IsUnique();
+                // QB Number must be unique
+                entity.HasIndex(po => po.QbNumber).IsUnique();
 
                 // Index for querying by status
                 entity.HasIndex(po => po.Status);

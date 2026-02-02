@@ -63,7 +63,7 @@
             <SelectColumn T="Release" />
             <HierarchyColumn T="Release" />
             <PropertyColumn Property="x => x.ReleaseNumber" Title="Release #" />
-            <PropertyColumn Property="x => x.PurchaseOrder.PoNumber" Title="PO #" />
+            <PropertyColumn Property="x => x.PurchaseOrder.QbNumber" Title="QB #" />
             <PropertyColumn Property="x => x.PurchaseOrder.CustomerName" Title="Customer" />
             <PropertyColumn Property="x => x.ReleaseDate" Title="Release Date" Format="yyyy-MM-dd" />
             <PropertyColumn Property="x => x.DueDate" Title="Due Date" Format="yyyy-MM-dd" />
@@ -200,6 +200,7 @@
                                                                     <th style="text-align:right">Qty</th>
                                                                     <th>Type</th>
                                                                     <th>Date</th>
+                                                                    <th>Milk Run</th>
                                                                 </tr>
                                                             </thead>
                                                             <tbody>
@@ -216,6 +217,15 @@
                                                                         <td style="text-align:right">@alloc.Quantity</td>
                                                                         <td>@(alloc.SourceType == "WIP" ? "Work Order" : "Inventory")</td>
                                                                         <td>@alloc.AllocatedDate.ToString("yyyy-MM-dd")</td>
+                                                                        <td>
+                                                                            @{
+                                                                                var mrQty = milkRunQueuedQty.GetValueOrDefault((alloc.ReleaseLineItemId, alloc.WorkOrderId));
+                                                                            }
+                                                                            @if (mrQty > 0)
+                                                                            {
+                                                                                <MudChip T="string" Color="Color.Primary" Size="Size.Small">@mrQty queued</MudChip>
+                                                                            }
+                                                                        </td>
                                                                     </tr>
                                                                 }
                                                             </tbody>
@@ -294,6 +304,7 @@
     private HashSet<int> expandedLineItems = new();
     private Dictionary<int, List<Allocation>> lineAllocations = new();
     private Dictionary<(int ReleaseId, int ToolId), List<WOFlowEvent>> lineShipEvents = new();
+    private Dictionary<(int ReleaseLineItemId, int? WorkOrderId), int> milkRunQueuedQty = new();
 
     protected override async Task OnInitializedAsync()
     {
@@ -339,6 +350,14 @@
                 .GroupBy(e => (e.ReleaseId!.Value, e.ToolId))
                 .ToDictionary(g => g.Key, g => g.ToList());
 
+            // Pre-load milk run queued quantities per (ReleaseLineItemId, WorkOrderId)
+            var milkRunItems = await DbContext.MilkRunItems
+                .Where(m => m.Status == "QUEUED" && lineItemIds.Contains(m.ReleaseLineItemId))
+                .ToListAsync();
+            milkRunQueuedQty = milkRunItems
+                .GroupBy(m => (m.ReleaseLineItemId, m.WorkOrderId))
+                .ToDictionary(g => g.Key, g => g.Sum(m => m.Quantity));
+
             expandedLineItems.Clear();
             FilterReleases();
         }
@@ -370,7 +389,7 @@
             var search = searchString.ToLower();
             result = result.Where(r =>
                 (r.ReleaseNumber?.ToLower().Contains(search) ?? false) ||
-                (r.PurchaseOrder?.PoNumber?.ToLower().Contains(search) ?? false) ||
+                (r.PurchaseOrder?.QbNumber?.ToLower().Contains(search) ?? false) ||
                 (r.PurchaseOrder?.CustomerName?.ToLower().Contains(search) ?? false));
         }
 

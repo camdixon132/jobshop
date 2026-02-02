@@ -80,6 +80,7 @@
                     <th style="width: 60px; text-align:right;">Min</th>
                     <th style="width: 60px; text-align:right;">Max</th>
                     <th style="width: 80px; text-align:right;">In Process</th>
+                    <th style="width: 80px; text-align:right;">Released</th>
                     <th style="width: 80px; text-align:right;">Inventory</th>
                     <th style="width: 50px;"></th>
                 </tr>
@@ -92,14 +93,16 @@
                     <tr>
                         <td>@(idx + 1)</td>
                         <td>
-                            <MudSelect T="int?" Value="@line.ToolId" Label="" Variant="Variant.Outlined"
-                                       Margin="Margin.Dense"
-                                       ValueChanged="@((int? val) => OnToolSelected(idx, val))">
-                                @foreach (var t in allTools)
-                                {
-                                    <MudSelectItem T="int?" Value="@((int?)t.Id)">@t.ToolCode - @t.Description</MudSelectItem>
-                                }
-                            </MudSelect>
+                            <MudAutocomplete T="Tool"
+                                             Value="@line.SelectedTool"
+                                             SearchFunc="@SearchTools"
+                                             ToStringFunc="@(t => t == null ? "" : $"{t.ToolCode} - {t.Description}")"
+                                             ValueChanged="@((Tool t) => OnToolSelected(idx, t))"
+                                             Variant="Variant.Outlined"
+                                             Margin="Margin.Dense"
+                                             Dense="true"
+                                             Clearable="true"
+                                             ResetValueOnEmptyText="true" />
                         </td>
                         <td>
                             <MudNumericField T="int" @bind-Value="line.Quantity" Variant="Variant.Outlined"
@@ -116,6 +119,7 @@
                         <td style="text-align:right; vertical-align: middle;">@line.MinStock</td>
                         <td style="text-align:right; vertical-align: middle;">@line.MaxStock</td>
                         <td style="text-align:right; vertical-align: middle;">@line.InProcess</td>
+                        <td style="text-align:right; vertical-align: middle;">@line.ReleasedQty</td>
                         <td style="text-align:right; vertical-align: middle;">@line.InventoryQty</td>
                         <td>
                             <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" Size="Size.Small"
@@ -158,6 +162,7 @@
     private List<Tool> allTools = new();
     private Dictionary<int, int> toolInProcessQty = new();
     private Dictionary<int, int> toolInventoryQty = new();
+    private Dictionary<int, int> toolReleasedQty = new();
 
     // Tool lines
     private List<WoInputLine> toolLines = new();
@@ -199,6 +204,30 @@
 
         // Pre-load inventory quantities per tool
         toolInventoryQty = await KanbanCalculator.GetToolAvailableInventory(DbContext);
+
+        // Pre-load released quantities per tool (ordered - shipped for open/partial releases)
+        var releasedOrdered = await DbContext.ReleaseLineItems
+            .Where(rli => rli.Release.Status == "OPEN" || rli.Release.Status == "PARTIAL")
+            .GroupBy(rli => rli.ToolId)
+            .Select(g => new { ToolId = g.Key, Total = g.Sum(rli => rli.QuantityOrdered) })
+            .ToDictionaryAsync(x => x.ToolId, x => x.Total);
+
+        var openReleaseIds = await DbContext.Releases
+            .Where(r => r.Status == "OPEN" || r.Status == "PARTIAL")
+            .Select(r => r.Id)
+            .ToListAsync();
+
+        var releasedShipped = await DbContext.WOFlowEvents
+            .Where(e => e.EventType == "Ship" && e.ReleaseId != null && openReleaseIds.Contains(e.ReleaseId.Value))
+            .GroupBy(e => e.ToolId)
+            .Select(g => new { ToolId = g.Key, Total = g.Sum(e => e.Quantity) })
+            .ToDictionaryAsync(x => x.ToolId, x => x.Total);
+
+        toolReleasedQty = new Dictionary<int, int>();
+        foreach (var toolId in releasedOrdered.Keys)
+        {
+            toolReleasedQty[toolId] = releasedOrdered[toolId] - releasedShipped.GetValueOrDefault(toolId);
+        }
     }
 
     private async Task GenerateNextWoParent()
@@ -237,7 +266,7 @@
 
         // Set header fields from release
         orderType = "Kanban";
-        qbJobNumber = release.PurchaseOrder?.PoNumber ?? "";
+        qbJobNumber = release.PurchaseOrder?.QbNumber ?? "";
 
         // Hydrate line items to get QuantityShort
         await KanbanCalculator.HydrateReleaseLineItems(DbContext, release.LineItems);
@@ -250,6 +279,7 @@
             var tool = li.Tool;
             toolLines.Add(new WoInputLine
             {
+                SelectedTool = tool,
                 ToolId = tool.Id,
                 Quantity = li.QuantityShort,
                 DueDate = dueDate,
@@ -257,6 +287,7 @@
                 MinStock = tool.GetNumericMinStock().ToString(),
                 MaxStock = tool.MaxStock.ToString(),
                 InProcess = toolInProcessQty.GetValueOrDefault(tool.Id).ToString(),
+                ReleasedQty = toolReleasedQty.GetValueOrDefault(tool.Id).ToString(),
                 InventoryQty = toolInventoryQty.GetValueOrDefault(tool.Id).ToString(),
                 ReleaseLineItemId = li.Id,
                 ShortQty = li.QuantityShort
@@ -288,23 +319,34 @@
             toolLines.RemoveAt(index);
     }
 
-    private void OnToolSelected(int lineIndex, int? toolId)
+    private Task<IEnumerable<Tool>> SearchTools(string value, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return Task.FromResult(allTools.AsEnumerable());
+
+        var lower = value.ToLower();
+        var results = allTools.Where(t =>
+            (t.ToolCode?.ToLower().Contains(lower) ?? false) ||
+            (t.Description?.ToLower().Contains(lower) ?? false));
+
+        return Task.FromResult(results);
+    }
+
+    private void OnToolSelected(int lineIndex, Tool? tool)
     {
         if (lineIndex < 0 || lineIndex >= toolLines.Count) return;
         var line = toolLines[lineIndex];
-        line.ToolId = toolId;
+        line.SelectedTool = tool;
+        line.ToolId = tool?.Id;
 
-        if (toolId.HasValue)
+        if (tool != null)
         {
-            var tool = allTools.FirstOrDefault(t => t.Id == toolId.Value);
-            if (tool != null)
-            {
-                line.AltNumber = tool.QbJobNumber ?? "";
-                line.MinStock = tool.GetNumericMinStock().ToString();
-                line.MaxStock = tool.MaxStock.ToString();
-                line.InProcess = toolInProcessQty.GetValueOrDefault(tool.Id).ToString();
-                line.InventoryQty = toolInventoryQty.GetValueOrDefault(tool.Id).ToString();
-            }
+            line.AltNumber = tool.QbJobNumber ?? "";
+            line.MinStock = tool.GetNumericMinStock().ToString();
+            line.MaxStock = tool.MaxStock.ToString();
+            line.InProcess = toolInProcessQty.GetValueOrDefault(tool.Id).ToString();
+            line.ReleasedQty = toolReleasedQty.GetValueOrDefault(tool.Id).ToString();
+            line.InventoryQty = toolInventoryQty.GetValueOrDefault(tool.Id).ToString();
         }
         else
         {
@@ -312,6 +354,7 @@
             line.MinStock = "";
             line.MaxStock = "";
             line.InProcess = "";
+            line.ReleasedQty = "";
             line.InventoryQty = "";
         }
     }
@@ -404,6 +447,7 @@
 
     private class WoInputLine
     {
+        public Tool? SelectedTool { get; set; }
         public int? ToolId { get; set; }
         public int Quantity { get; set; } = 1;
         public DateTime? DueDate { get; set; }
@@ -411,6 +455,7 @@
         public string MinStock { get; set; } = "";
         public string MaxStock { get; set; } = "";
         public string InProcess { get; set; } = "";
+        public string ReleasedQty { get; set; } = "";
         public string InventoryQty { get; set; } = "";
 
         // Release link (if auto-filled)

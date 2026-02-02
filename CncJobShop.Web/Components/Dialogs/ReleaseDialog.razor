@@ -10,19 +10,34 @@
         <MudForm @ref="form" @bind-IsValid="@success">
             <MudGrid>
                 <MudItem xs="12" sm="6">
-                    <MudSelect T="int"
-                               Label="Purchase Order"
-                               Value="Release.PurchaseOrderId"
-                               ValueChanged="OnPurchaseOrderChanged"
-                               Required="true"
-                               RequiredError="Purchase Order is required"
-                               Variant="Variant.Outlined"
-                               Disabled="@IsEdit">
-                        @foreach (var po in purchaseOrders)
-                        {
-                            <MudSelectItem Value="@po.Id">@po.PoNumber - @po.CustomerName</MudSelectItem>
-                        }
-                    </MudSelect>
+                    @if (IsEdit)
+                    {
+                        <MudTextField T="string"
+                                      Value="@(selectedGknJobNumber ?? "")"
+                                      Label="GKN Job #"
+                                      Variant="Variant.Outlined"
+                                      Disabled="true" />
+                    }
+                    else
+                    {
+                        <MudAutocomplete T="string"
+                                         Value="@selectedGknJobNumber"
+                                         SearchFunc="@SearchGknJobNumbers"
+                                         ValueChanged="OnGknJobNumberChanged"
+                                         Label="GKN Job #"
+                                         Required="true"
+                                         RequiredError="GKN Job # is required"
+                                         Variant="Variant.Outlined"
+                                         Clearable="true"
+                                         ResetValueOnEmptyText="true" />
+                    }
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudTextField T="string"
+                                  Value="@(selectedPo != null ? $"{selectedPo.QbNumber} - {selectedPo.CustomerName}" : "")"
+                                  Label="QB Number"
+                                  Variant="Variant.Outlined"
+                                  Disabled="true" />
                 </MudItem>
 
                 <MudItem xs="12" sm="6">
@@ -89,17 +104,16 @@
                     {
                         var index = i;
                         <MudItem xs="12" sm="5">
-                            <MudSelect T="int"
-                                       Label="Tool"
-                                       Value="@lineItems[index].ToolId"
-                                       ValueChanged="@((int v) => lineItems[index].ToolId = v)"
-                                       Required="true"
-                                       Variant="Variant.Outlined">
-                                @foreach (var tool in tools)
-                                {
-                                    <MudSelectItem Value="@tool.Id">@tool.ToolCode - @tool.Description</MudSelectItem>
-                                }
-                            </MudSelect>
+                            <MudAutocomplete T="Tool"
+                                             Value="@selectedLineTools[index]"
+                                             SearchFunc="@SearchTools"
+                                             ToStringFunc="@(t => t == null ? "" : $"{t.ToolCode} - {t.Description}")"
+                                             ValueChanged="@((Tool t) => OnLineToolSelected(index, t))"
+                                             Label="Tool"
+                                             Required="true"
+                                             Variant="Variant.Outlined"
+                                             Clearable="true"
+                                             ResetValueOnEmptyText="true" />
                         </MudItem>
                         <MudItem xs="12" sm="5">
                             <MudNumericField @bind-Value="lineItems[index].QuantityOrdered"
@@ -162,6 +176,11 @@
     private List<PurchaseOrder> purchaseOrders = new();
     private List<Tool> tools = new();
     private List<ReleaseLineItem> lineItems = new();
+    private List<Tool?> selectedLineTools = new();
+    private PurchaseOrder? selectedPo;
+    private string? selectedGknJobNumber;
+    private List<string> distinctGknJobNumbers = new();
+    private Dictionary<string, string> gknToQbLookup = new(); // GKN Job # → QB Number
 
     private DateTime? releaseDate;
     private DateTime? dueDate;
@@ -170,7 +189,7 @@
     {
         purchaseOrders = await DbContext.PurchaseOrders
             .Where(po => po.Status == "ACTIVE")
-            .OrderBy(po => po.PoNumber)
+            .OrderBy(po => po.QbNumber)
             .ToListAsync();
 
         tools = await DbContext.Tools
@@ -178,19 +197,84 @@
             .OrderBy(t => t.ToolCode)
             .ToListAsync();
 
+        // Build GKN Job # → QB Number lookup from tools
+        foreach (var tool in tools)
+        {
+            if (!string.IsNullOrWhiteSpace(tool.JobNumber) && !string.IsNullOrWhiteSpace(tool.QbJobNumber))
+            {
+                gknToQbLookup.TryAdd(tool.JobNumber, tool.QbJobNumber);
+            }
+        }
+        distinctGknJobNumbers = gknToQbLookup.Keys.OrderBy(j => j).ToList();
+
         releaseDate = Release.ReleaseDate == default ? DateTime.Today : Release.ReleaseDate;
         dueDate = Release.DueDate == default ? DateTime.Today.AddDays(56) : Release.DueDate;
+
+        if (IsEdit)
+        {
+            selectedPo = purchaseOrders.FirstOrDefault(p => p.Id == Release.PurchaseOrderId);
+            // Reverse-lookup GKN Job # from the PO's QbNumber
+            if (selectedPo != null)
+            {
+                selectedGknJobNumber = gknToQbLookup
+                    .FirstOrDefault(kvp => kvp.Value == selectedPo.QbNumber).Key;
+            }
+        }
 
         if (!IsEdit)
         {
             lineItems = new List<ReleaseLineItem>();
+            selectedLineTools = new List<Tool?>();
         }
     }
 
-    private void OnPurchaseOrderChanged(int poId)
+    private Task<IEnumerable<string>> SearchGknJobNumbers(string value, CancellationToken token)
     {
-        Release.PurchaseOrderId = poId;
+        if (string.IsNullOrWhiteSpace(value))
+            return Task.FromResult(distinctGknJobNumbers.AsEnumerable());
+
+        var lower = value.ToLower();
+        var results = distinctGknJobNumbers.Where(j => j.ToLower().Contains(lower));
+
+        return Task.FromResult(results);
+    }
+
+    private void OnGknJobNumberChanged(string? gknJobNumber)
+    {
+        selectedGknJobNumber = gknJobNumber;
+
+        if (!string.IsNullOrWhiteSpace(gknJobNumber) && gknToQbLookup.TryGetValue(gknJobNumber, out var qbNumber))
+        {
+            selectedPo = purchaseOrders.FirstOrDefault(po => po.QbNumber == qbNumber);
+            Release.PurchaseOrderId = selectedPo?.Id ?? 0;
+        }
+        else
+        {
+            selectedPo = null;
+            Release.PurchaseOrderId = 0;
+        }
+
         UpdateReleaseNumber();
+    }
+
+    private Task<IEnumerable<Tool>> SearchTools(string value, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return Task.FromResult(tools.AsEnumerable());
+
+        var lower = value.ToLower();
+        var results = tools.Where(t =>
+            (t.ToolCode?.ToLower().Contains(lower) ?? false) ||
+            (t.Description?.ToLower().Contains(lower) ?? false));
+
+        return Task.FromResult(results);
+    }
+
+    private void OnLineToolSelected(int index, Tool? tool)
+    {
+        if (index < 0 || index >= lineItems.Count) return;
+        selectedLineTools[index] = tool;
+        lineItems[index].ToolId = tool?.Id ?? 0;
     }
 
     private void OnReleaseDateChanged(DateTime? date)
@@ -203,24 +287,27 @@
     {
         if (IsEdit) return;
 
-        var po = purchaseOrders.FirstOrDefault(p => p.Id == Release.PurchaseOrderId);
-        if (po != null && releaseDate.HasValue)
+        if (selectedPo != null && releaseDate.HasValue)
         {
-            var poNum = po.PoNumber;
+            var qbNum = selectedPo.QbNumber;
             var datePart = releaseDate.Value.ToString("yyMMdd");
-            Release.ReleaseNumber = $"R-{poNum}-{datePart}";
+            Release.ReleaseNumber = $"R-{qbNum}-{datePart}";
         }
     }
 
     private void AddLineItem()
     {
         lineItems.Add(new ReleaseLineItem { QuantityOrdered = 1 });
+        selectedLineTools.Add(null);
     }
 
     private void RemoveLineItem(int index)
     {
         if (index >= 0 && index < lineItems.Count)
+        {
             lineItems.RemoveAt(index);
+            selectedLineTools.RemoveAt(index);
+        }
     }
 
     private async Task Submit()
@@ -228,6 +315,12 @@
         await form.Validate();
 
         if (!form.IsValid) return;
+
+        if (!IsEdit && selectedPo == null)
+        {
+            Snackbar.Add("GKN Job # is required", Severity.Error);
+            return;
+        }
 
         if (!IsEdit && lineItems.Count == 0)
         {

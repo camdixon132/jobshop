@@ -203,6 +203,13 @@ namespace CncJobShop.Domain.Entities
         public int QuantityAvailable { get; set; }
 
         /// <summary>
+        /// Quantity currently queued on milk run (from MilkRunItems where Status='QUEUED')
+        /// NOT stored in database - calculated by Engine
+        /// </summary>
+        [NotMapped]
+        public int QuantityOnMilkRun { get; set; }
+
+        /// <summary>
         /// Helper method to check if this WO is fully consumed
         /// (all quantity has been shipped or moved to inventory)
         /// </summary>

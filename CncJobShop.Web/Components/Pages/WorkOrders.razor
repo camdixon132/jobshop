@@ -118,6 +118,18 @@
                     @context.Item.QuantityAllocated
                 </CellTemplate>
             </TemplateColumn>
+            <TemplateColumn Title="Milk Run" SortBy="@(new Func<WorkOrder, object>(x => x.QuantityOnMilkRun))">
+                <CellTemplate>
+                    @if (context.Item.QuantityOnMilkRun > 0)
+                    {
+                        <MudChip T="string" Color="Color.Primary" Size="Size.Small">@context.Item.QuantityOnMilkRun</MudChip>
+                    }
+                    else
+                    {
+                        <span>0</span>
+                    }
+                </CellTemplate>
+            </TemplateColumn>
             <TemplateColumn Title="Available" SortBy="@(new Func<WorkOrder, object>(x => x.QuantityAvailable))">
                 <CellTemplate>
                     @if (context.Item.QuantityAvailable > 0)
@@ -164,6 +176,7 @@
                 var wo = context.Item;
                 var allocs = woAllocations.GetValueOrDefault(wo.Id) ?? new();
                 var stageLogs = woStageLogs.GetValueOrDefault(wo.Id) ?? new();
+                var milkRunItems = woMilkRunItems.GetValueOrDefault(wo.Id) ?? new();
             }
             <MudCard Elevation="0" Class="pa-4">
                 <MudCardContent>
@@ -231,6 +244,32 @@
                             </tbody>
                         </MudSimpleTable>
                     }
+
+                    @if (milkRunItems.Count > 0)
+                    {
+                        <MudText Typo="Typo.subtitle2" Class="mb-2 mt-4">Milk Run</MudText>
+                        <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+                            <thead>
+                                <tr>
+                                    <th>Release #</th>
+                                    <th>Customer</th>
+                                    <th style="text-align:right">Qty</th>
+                                    <th>Date Queued</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var mr in milkRunItems)
+                                {
+                                    <tr>
+                                        <td>@(mr.ReleaseLineItem?.Release?.ReleaseNumber ?? "—")</td>
+                                        <td>@(mr.ReleaseLineItem?.Release?.PurchaseOrder?.CustomerName ?? "—")</td>
+                                        <td style="text-align:right">@mr.Quantity</td>
+                                        <td>@mr.StagedDate.ToLocalTime().ToString("yyyy-MM-dd h:mm tt")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </MudSimpleTable>
+                    }
                 </MudCardContent>
             </MudCard>
         </ChildRowContent>
@@ -246,6 +285,7 @@
     private HashSet<WorkOrder> selectedWorkOrders = new();
     private Dictionary<int, List<Allocation>> woAllocations = new();
     private Dictionary<int, List<WorkOrderStageLog>> woStageLogs = new();
+    private Dictionary<int, List<MilkRunItem>> woMilkRunItems = new();
     private bool loading = true;
     private string searchString = "";
     private string statusFilter = "All";
@@ -291,6 +331,18 @@
                 .ToListAsync();
             woStageLogs = allStageLogs
                 .GroupBy(sl => sl.WorkOrderId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            // Pre-load milk run items per WO for the detail view
+            var allMilkRunItems = await DbContext.MilkRunItems
+                .Include(m => m.ReleaseLineItem)
+                    .ThenInclude(rli => rli.Release)
+                        .ThenInclude(r => r.PurchaseOrder)
+                .Where(m => m.Status == "QUEUED" && m.WorkOrderId != null && woIds.Contains(m.WorkOrderId.Value))
+                .OrderByDescending(m => m.StagedDate)
+                .ToListAsync();
+            woMilkRunItems = allMilkRunItems
+                .GroupBy(m => m.WorkOrderId!.Value)
                 .ToDictionary(g => g.Key, g => g.ToList());
 
             FilterWorkOrders();

@@ -16,12 +16,12 @@ namespace CncJobShop.Domain.Entities
         public int Id { get; set; }
 
         /// <summary>
-        /// PO Number from customer (e.g., "GKN-2024-001")
-        /// This is unique and what everyone refers to
+        /// QB Number (e.g., "22873")
+        /// This is the QuickBooks job number and is unique
         /// </summary>
         [Required]
         [MaxLength(50)]
-        public string PoNumber { get; set; } = string.Empty;
+        public string QbNumber { get; set; } = string.Empty;
 
         /// <summary>
         /// Customer name (e.g., "GKN Automotive")
