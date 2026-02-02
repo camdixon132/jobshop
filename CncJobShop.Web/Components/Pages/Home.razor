@@ -7,6 +7,7 @@
 @inject ApplicationDbContext DbContext
 @inject ISnackbar Snackbar
 @inject NavigationManager NavManager
+@inject TabManager TabManager
 @rendermode InteractiveServer
 
 <PageTitle>Dashboard</PageTitle>
@@ -22,28 +23,28 @@ else
     @* Stat Cards *@
     <MudGrid Class="mb-4">
         <MudItem xs="12" sm="6" md="3">
-            <MudPaper Elevation="2" Class="pa-4 d-flex flex-column align-center">
+            <MudPaper Elevation="2" Class="pa-4 d-flex flex-column align-center" @ondblclick="GoToKanbanMaster" Style="cursor: pointer;">
                 <MudIcon Icon="@Icons.Material.Filled.Build" Size="Size.Large" Color="Color.Primary" />
                 <MudText Typo="Typo.h4" Class="mt-2">@activeToolCount</MudText>
                 <MudText Typo="Typo.body2">Active Tools</MudText>
             </MudPaper>
         </MudItem>
         <MudItem xs="12" sm="6" md="3">
-            <MudPaper Elevation="2" Class="pa-4 d-flex flex-column align-center">
+            <MudPaper Elevation="2" Class="pa-4 d-flex flex-column align-center" @ondblclick="GoToReleases" Style="cursor: pointer;">
                 <MudIcon Icon="@Icons.Material.Filled.Assignment" Size="Size.Large" Color="Color.Info" />
                 <MudText Typo="Typo.h4" Class="mt-2">@activeReleaseCount</MudText>
                 <MudText Typo="Typo.body2">Active Releases</MudText>
             </MudPaper>
         </MudItem>
         <MudItem xs="12" sm="6" md="3">
-            <MudPaper Elevation="2" Class="pa-4 d-flex flex-column align-center">
+            <MudPaper Elevation="2" Class="pa-4 d-flex flex-column align-center" @ondblclick="GoToWorkOrders" Style="cursor: pointer;">
                 <MudIcon Icon="@Icons.Material.Filled.Engineering" Size="Size.Large" Color="Color.Warning" />
                 <MudText Typo="Typo.h4" Class="mt-2">@activeWoCount</MudText>
                 <MudText Typo="Typo.body2">WOs In Progress</MudText>
             </MudPaper>
         </MudItem>
         <MudItem xs="12" sm="6" md="3">
-            <MudPaper Elevation="2" Class="pa-4 d-flex flex-column align-center">
+            <MudPaper Elevation="2" Class="pa-4 d-flex flex-column align-center" @ondblclick="GoToUncoveredReleases" Style="cursor: pointer;">
                 <MudIcon Icon="@Icons.Material.Filled.Warning" Size="Size.Large" Color="@(totalShorts > 0 ? Color.Error : Color.Success)" />
                 <MudText Typo="Typo.h4" Class="mt-2">@totalShorts</MudText>
                 <MudText Typo="Typo.body2">Total Shorts</MudText>
@@ -124,6 +125,53 @@ else
             </MudPaper>
         </MudItem>
 
+        @* Milk Run Staging *@
+        <MudItem xs="12" md="6">
+            <MudPaper Elevation="2" Class="pa-4">
+                <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-2">
+                    <MudText Typo="Typo.h6">Milk Run Staging</MudText>
+                    <MudChip T="string" Color="@(milkRunItems.Count > 0 ? Color.Primary : Color.Default)" Size="Size.Small">
+                        @milkRunItems.Count queued
+                    </MudChip>
+                </MudStack>
+                @if (milkRunItems.Count > 0)
+                {
+                    <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+                        <thead>
+                            <tr>
+                                <th>Tool</th>
+                                <th>Release #</th>
+                                <th style="text-align:right">Qty</th>
+                                <th>Method</th>
+                                <th>Staged</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in milkRunItems)
+                            {
+                                <tr>
+                                    <td>@item.Tool?.ToolCode</td>
+                                    <td>@item.ReleaseLineItem?.Release?.ReleaseNumber</td>
+                                    <td style="text-align:right">@item.Quantity</td>
+                                    <td>
+                                        <MudChip T="string" Size="Size.Small"
+                                                 Color="@(item.Method == "MILK_RUN" ? Color.Primary : Color.Warning)">
+                                            @(item.Method == "MILK_RUN" ? "Milk Run" : "UPS NDA")
+                                        </MudChip>
+                                    </td>
+                                    <td>@item.StagedDate.ToString("yyyy-MM-dd")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                }
+                else
+                {
+                    <MudAlert Severity="Severity.Success" Dense="true">No items staged for milk run.</MudAlert>
+                }
+            </MudPaper>
+        </MudItem>
+
         @* Overdue Releases *@
         @if (overdueReleases.Count > 0)
         {
@@ -177,6 +225,7 @@ else
     private int overdueCount;
     private List<LowStockItem> lowStockTools = new();
     private List<Release> overdueReleases = new();
+    private List<MilkRunItem> milkRunItems = new();
 
     protected override async Task OnInitializedAsync()
     {
@@ -237,6 +286,15 @@ else
             }
 
             lowStockTools = lowStockTools.OrderByDescending(l => l.Deficit).ToList();
+
+            // Milk run: queued items
+            milkRunItems = await DbContext.MilkRunItems
+                .Include(m => m.Tool)
+                .Include(m => m.ReleaseLineItem)
+                    .ThenInclude(rli => rli.Release)
+                .Where(m => m.Status == "QUEUED")
+                .OrderByDescending(m => m.StagedDate)
+                .ToListAsync();
         }
         catch (Exception ex)
         {
@@ -246,6 +304,31 @@ else
         {
             loading = false;
         }
+    }
+
+    private void GoToKanbanMaster()
+    {
+        TabManager.OpenTab("Kanban Master", Icons.Material.Filled.Build, typeof(Pages.Tools));
+    }
+
+    private void GoToReleases()
+    {
+        TabManager.OpenTab("Releases", Icons.Material.Filled.Assignment, typeof(Pages.Releases));
+    }
+
+    private void GoToWorkOrders()
+    {
+        TabManager.OpenTab("Work Orders", Icons.Material.Filled.Engineering, typeof(Pages.WorkOrders));
+    }
+
+    private void GoToUncoveredReleases()
+    {
+        var parameters = new Dictionary<string, object>
+        {
+            ["InitialStatusFilter"] = "Uncovered"
+        };
+        TabManager.OpenTab("Releases (Uncovered)", Icons.Material.Filled.Assignment,
+            typeof(Pages.Releases), parameters, singleton: false);
     }
 
     private class LowStockItem

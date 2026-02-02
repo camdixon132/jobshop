@@ -18,7 +18,9 @@
 <MudPaper Class="pa-4">
     <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
         <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
-            <MudTextField @bind-Value="searchString"
+            <MudTextField T="string"
+                          Value="@searchString"
+                          ValueChanged="@((string s) => { searchString = s; FilterTools(); })"
                           Placeholder="Search part number, type..."
                           Adornment="Adornment.Start"
                           AdornmentIcon="@Icons.Material.Filled.Search"
@@ -27,7 +29,9 @@
                           Immediate="true"
                           DebounceInterval="300"
                           Style="min-width: 250px" />
-            <MudSelect @bind-Value="dieTypeFilter"
+            <MudSelect T="string"
+                       Value="@dieTypeFilter"
+                       ValueChanged="@((string val) => { dieTypeFilter = val; FilterTools(); })"
                        Label="Die Type"
                        Variant="Variant.Outlined"
                        Clearable="true"
@@ -54,7 +58,7 @@
                  Hover="true"
                  Loading="@loading"
                  ReadOnly="true"
-                 RowsPerPage="25"
+                 RowsPerPage="100"
                  RowClick="OnRowClick">
 
         <Columns>
@@ -63,27 +67,13 @@
             <PropertyColumn Property="x => x.DieType" Title="Die Type" />
             <PropertyColumn Property="x => x.MaterialType" Title="Material" />
 
-            <TemplateColumn Title="Finish OD (mm)" Sortable="false">
-                <CellTemplate>@(context.Item.FinishOdMm.HasValue ? $"{context.Item.FinishOdMm.Value:F2}" : "—")</CellTemplate>
-            </TemplateColumn>
+            <PropertyColumn Property="x => x.FinishOdMm" Title="Finish OD (mm)" Format="F2" />
+            <PropertyColumn Property="x => x.FinishLengthMm" Title="Finish Len (mm)" Format="F2" />
+            <PropertyColumn Property="x => x.StockOd" Title="Stock OD" Format="F3" />
+            <PropertyColumn Property="x => x.StockLength" Title="Stock Len" Format="F3" />
+            <PropertyColumn Property="x => x.StockWeight" Title="Stock Wt" Format="F0" />
 
-            <TemplateColumn Title="Finish Len (mm)" Sortable="false">
-                <CellTemplate>@(context.Item.FinishLengthMm.HasValue ? $"{context.Item.FinishLengthMm.Value:F2}" : "—")</CellTemplate>
-            </TemplateColumn>
-
-            <TemplateColumn Title="Stock OD" Sortable="false">
-                <CellTemplate>@(context.Item.StockOd.HasValue ? $"{context.Item.StockOd.Value:F3}" : "—")</CellTemplate>
-            </TemplateColumn>
-
-            <TemplateColumn Title="Stock Len" Sortable="false">
-                <CellTemplate>@(context.Item.StockLength.HasValue ? $"{context.Item.StockLength.Value:F3}" : "—")</CellTemplate>
-            </TemplateColumn>
-
-            <TemplateColumn Title="Stock Wt" Sortable="false">
-                <CellTemplate>@(context.Item.StockWeight.HasValue ? $"{context.Item.StockWeight.Value:F0}" : "—")</CellTemplate>
-            </TemplateColumn>
-
-            <TemplateColumn Title="SG" Sortable="false">
+            <TemplateColumn Title="SG" SortBy="@(new Func<MasterTool, object>(x => x.SteamGrooveCount ?? 0))">
                 <CellTemplate>
                     @if (context.Item.SteamGrooveCount.HasValue)
                     {
@@ -98,7 +88,7 @@
 
             <PropertyColumn Property="x => x.Type" Title="Type" />
 
-            <TemplateColumn Title="Actions" Sortable="false" Filterable="false">
+            <TemplateColumn Title="Actions" Sortable="false" Filterable="false" StickyRight="true">
                 <CellTemplate>
                     <MudStack Row="true" Spacing="1">
                         <MudTooltip Text="Drill Down">

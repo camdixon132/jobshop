@@ -58,7 +58,7 @@
             <PropertyColumn Property="x => x.PurchaseOrder.CustomerName" Title="Customer" />
             <PropertyColumn Property="x => x.ReleaseDate" Title="Release Date" Format="yyyy-MM-dd" />
             <PropertyColumn Property="x => x.DueDate" Title="Due Date" Format="yyyy-MM-dd" />
-            <TemplateColumn Title="Status">
+            <TemplateColumn Title="Status" SortBy="@(new Func<Release, object>(x => x.Status ?? ""))">
                 <CellTemplate>
                     <MudChip T="string"
                              Color="@(context.Item.Status == "FULFILLED" ? Color.Success : Color.Default)"

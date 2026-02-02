@@ -42,7 +42,7 @@
             <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
             <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
             <PropertyColumn Property="x => x.WorkOrderNumber" Title="Source WO" />
-            <TemplateColumn Title="Source Type">
+            <TemplateColumn Title="Source Type" SortBy="@(new Func<Allocation, object>(x => x.SourceType ?? ""))">
                 <CellTemplate>
                     <MudChip T="string"
                              Color="@(context.Item.SourceType == "WIP" ? Color.Primary : Color.Secondary)"

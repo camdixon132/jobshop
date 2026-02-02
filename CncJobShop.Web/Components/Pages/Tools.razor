@@ -19,15 +19,16 @@
 
 <MudPaper Class="pa-4">
     <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
-        <MudTextField @bind-Value="searchString"
+        <MudTextField T="string"
+                      Value="@searchString"
+                      ValueChanged="@((string s) => { searchString = s; FilterTools(); })"
                       Placeholder="Search tools..."
                       Adornment="Adornment.Start"
                       AdornmentIcon="@Icons.Material.Filled.Search"
                       IconSize="Size.Medium"
                       Class="mt-0"
                       Immediate="true"
-                      DebounceInterval="300">
-        </MudTextField>
+                      DebounceInterval="300" />
         <MudButton Variant="Variant.Filled"
                    Color="Color.Primary"
                    StartIcon="@Icons.Material.Filled.Add"
@@ -42,6 +43,7 @@
                  Hover="true"
                  Loading="@loading"
                  ReadOnly="true"
+                 RowsPerPage="100"
                  RowClick="OnRowClick">
 
         <Columns>
@@ -70,31 +72,31 @@
             <PropertyColumn Property="x => x.MinStockPolicy" Title="Min" />
             <PropertyColumn Property="x => x.MaxStock" Title="Max" />
 
-            <TemplateColumn Title="In Process" Sortable="false">
+            <TemplateColumn Title="In Process" SortBy="@(new Func<Tool, object>(x => GetSummary(x).InProcess))">
                 <CellTemplate>@(GetSummary(context.Item).InProcess)</CellTemplate>
             </TemplateColumn>
 
-            <TemplateColumn Title="Inventory" Sortable="false">
+            <TemplateColumn Title="Inventory" SortBy="@(new Func<Tool, object>(x => GetSummary(x).Inventory))">
                 <CellTemplate>@(GetSummary(context.Item).Inventory)</CellTemplate>
             </TemplateColumn>
 
-            <TemplateColumn Title="Milk Run" Sortable="false">
+            <TemplateColumn Title="Milk Run" SortBy="@(new Func<Tool, object>(x => GetSummary(x).MilkRun))">
                 <CellTemplate>@(GetSummary(context.Item).MilkRun)</CellTemplate>
             </TemplateColumn>
 
-            <TemplateColumn Title="Released" Sortable="false">
+            <TemplateColumn Title="Released" SortBy="@(new Func<Tool, object>(x => GetSummary(x).Released))">
                 <CellTemplate>@(GetSummary(context.Item).Released)</CellTemplate>
             </TemplateColumn>
 
-            <TemplateColumn Title="In House" Sortable="false">
+            <TemplateColumn Title="In House" SortBy="@(new Func<Tool, object>(x => GetSummary(x).InHouse))">
                 <CellTemplate>@(GetSummary(context.Item).InHouse)</CellTemplate>
             </TemplateColumn>
 
-            <TemplateColumn Title="Shipped" Sortable="false">
+            <TemplateColumn Title="Shipped" SortBy="@(new Func<Tool, object>(x => GetSummary(x).Shipped))">
                 <CellTemplate>@(GetSummary(context.Item).Shipped)</CellTemplate>
             </TemplateColumn>
 
-            <TemplateColumn Title="Status" Sortable="false">
+            <TemplateColumn Title="Status" SortBy="@(new Func<Tool, object>(x => x.IsActive ? 0 : 1))">
                 <CellTemplate>
                     @if (context.Item.IsActive)
                     {

@@ -108,17 +108,17 @@
             <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
             <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
             <PropertyColumn Property="x => x.QuantityPlanned" Title="Planned" />
-            <TemplateColumn Title="Remaining">
+            <TemplateColumn Title="Remaining" SortBy="@(new Func<WorkOrder, object>(x => x.QuantityRemaining))">
                 <CellTemplate>
                     @context.Item.QuantityRemaining
                 </CellTemplate>
             </TemplateColumn>
-            <TemplateColumn Title="Allocated">
+            <TemplateColumn Title="Allocated" SortBy="@(new Func<WorkOrder, object>(x => x.QuantityAllocated))">
                 <CellTemplate>
                     @context.Item.QuantityAllocated
                 </CellTemplate>
             </TemplateColumn>
-            <TemplateColumn Title="Available">
+            <TemplateColumn Title="Available" SortBy="@(new Func<WorkOrder, object>(x => x.QuantityAvailable))">
                 <CellTemplate>
                     @if (context.Item.QuantityAvailable > 0)
                     {
@@ -130,7 +130,7 @@
                     }
                 </CellTemplate>
             </TemplateColumn>
-            <TemplateColumn Title="Stage">
+            <TemplateColumn Title="Stage" SortBy="@(new Func<WorkOrder, object>(x => x.Stage ?? ""))">
                 <CellTemplate>
                     @if (!string.IsNullOrEmpty(context.Item.Stage))
                     {
@@ -142,7 +142,7 @@
                     }
                 </CellTemplate>
             </TemplateColumn>
-            <TemplateColumn Title="Status">
+            <TemplateColumn Title="Status" SortBy="@(new Func<WorkOrder, object>(x => x.Status ?? ""))">
                 <CellTemplate>
                     <MudChip T="string"
                              Color="@GetStatusColor(context.Item.Status)"

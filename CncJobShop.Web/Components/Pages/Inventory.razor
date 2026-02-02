@@ -99,12 +99,12 @@
             <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
             <PropertyColumn Property="x => x.SourceWorkOrderNumber" Title="Source WO" />
             <PropertyColumn Property="x => x.Quantity" Title="On Hand" />
-            <TemplateColumn Title="Allocated">
+            <TemplateColumn Title="Allocated" SortBy="@(new Func<InventoryLine, object>(x => x.QuantityAllocated))">
                 <CellTemplate>
                     @context.Item.QuantityAllocated
                 </CellTemplate>
             </TemplateColumn>
-            <TemplateColumn Title="Available">
+            <TemplateColumn Title="Available" SortBy="@(new Func<InventoryLine, object>(x => x.QuantityAvailable))">
                 <CellTemplate>
                     @if (context.Item.QuantityAvailable <= 0)
                     {

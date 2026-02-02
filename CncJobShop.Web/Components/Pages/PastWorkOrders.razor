@@ -56,7 +56,7 @@
             <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
             <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
             <PropertyColumn Property="x => x.QuantityPlanned" Title="Planned" />
-            <TemplateColumn Title="Status">
+            <TemplateColumn Title="Status" SortBy="@(new Func<WorkOrder, object>(x => x.Status ?? ""))">
                 <CellTemplate>
                     <MudChip T="string"
                              Color="@(context.Item.Status == "COMPLETED" ? Color.Success : Color.Default)"
@@ -66,7 +66,7 @@
                 </CellTemplate>
             </TemplateColumn>
             <PropertyColumn Property="x => x.DoneDisposition" Title="Disposition" />
-            <TemplateColumn Title="Completed">
+            <TemplateColumn Title="Completed" SortBy="@(new Func<WorkOrder, object>(x => x.DoneDate ?? DateTime.MinValue))">
                 <CellTemplate>
                     @(context.Item.DoneDate?.ToString("yyyy-MM-dd") ?? "")
                 </CellTemplate>

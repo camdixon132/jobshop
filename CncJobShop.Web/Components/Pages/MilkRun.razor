@@ -50,7 +50,7 @@
             <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
             <PropertyColumn Property="x => x.WorkOrderNumber" Title="Source" />
             <PropertyColumn Property="x => x.Quantity" Title="Qty" />
-            <TemplateColumn Title="Method">
+            <TemplateColumn Title="Method" SortBy="@(new Func<MilkRunItem, object>(x => x.Method ?? ""))">
                 <CellTemplate>
                     <MudChip T="string"
                              Color="@(context.Item.Method == "MILK_RUN" ? Color.Primary : Color.Warning)"
@@ -59,7 +59,7 @@
                     </MudChip>
                 </CellTemplate>
             </TemplateColumn>
-            <TemplateColumn Title="Status">
+            <TemplateColumn Title="Status" SortBy="@(new Func<MilkRunItem, object>(x => x.Status ?? ""))">
                 <CellTemplate>
                     <MudChip T="string"
                              Color="@(context.Item.Status == "QUEUED" ? Color.Info : Color.Success)"

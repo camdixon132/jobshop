@@ -108,10 +108,10 @@
 {
     <MudPaper Elevation="2" Class="pa-4">
         <MudText Typo="Typo.h6" Class="mb-2">Import Log</MudText>
-        <MudPaper Outlined="true" Class="pa-3" Style="max-height: 400px; overflow-y: auto; font-family: monospace; font-size: 0.85rem; background-color: #1e1e1e; color: #d4d4d4;">
+        <MudPaper Outlined="true" Class="pa-3" Style="max-height: 400px; overflow-y: auto; font-family: monospace; font-size: 0.8125rem; background-color: #0d1117; color: #c9d1d9;">
             @foreach (var msg in logMessages)
             {
-                <div style="@(msg.StartsWith("WARNING") ? "color: #ffcc02;" : msg.StartsWith("IMPORT FAILED") ? "color: #f44336;" : msg.Contains("Imported") ? "color: #4caf50;" : "")">
+                <div style="@(msg.StartsWith("WARNING") ? "color: #d29922;" : msg.StartsWith("IMPORT FAILED") ? "color: #f85149;" : msg.Contains("Imported") ? "color: #3fb950;" : "")">
                     @msg
                 </div>
             }

@@ -1,0 +1,237 @@
+@page "/pastshipments"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+<PageTitle>Past Shipments</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-2">Past Shipments</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">All completed shipments grouped by shipment batch.</MudText>
+
+<MudPaper Elevation="2" Class="pa-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
+        <MudStack Row="true" Spacing="4">
+            <MudTextField T="string"
+                          Value="@searchString"
+                          Placeholder="Search tracking #, release, tool, WO..."
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Filled.Search"
+                          IconSize="Size.Medium"
+                          Class="mt-0"
+                          Immediate="true"
+                          DebounceInterval="300"
+                          ValueChanged="@((string s) => { searchString = s; FilterShipments(); })" />
+            <MudSelect T="string" Label="Method" Value="@methodFilter" ValueChanged="@((string s) => { methodFilter = s; FilterShipments(); })" Style="width: 150px;">
+                <MudSelectItem Value="@("All")">All</MudSelectItem>
+                <MudSelectItem Value="@("MILK_RUN")">Milk Run</MudSelectItem>
+                <MudSelectItem Value="@("UPS_NDA")">UPS NDA</MudSelectItem>
+            </MudSelect>
+        </MudStack>
+        <MudButton Variant="Variant.Outlined"
+                   Color="Color.Error"
+                   StartIcon="@Icons.Material.Filled.Delete"
+                   Disabled="@(!HasSelection)"
+                   OnClick="BulkDelete">
+            Delete (@selectedShipments.Count)
+        </MudButton>
+    </MudStack>
+
+    <MudDataGrid T="ShipmentGroup"
+                 Items="@filteredShipments"
+                 Dense="true"
+                 Hover="true"
+                 Loading="@loading"
+                 RowsPerPage="100"
+                 MultiSelection="true"
+                 @bind-SelectedItems="selectedShipments">
+        <Columns>
+            <SelectColumn T="ShipmentGroup" />
+            <HierarchyColumn T="ShipmentGroup" />
+            <TemplateColumn Title="Method" SortBy="@(new Func<ShipmentGroup, object>(x => x.Method ?? ""))">
+                <CellTemplate>
+                    <MudChip T="string"
+                             Color="@(context.Item.Method == "MILK_RUN" ? Color.Primary : Color.Warning)"
+                             Size="Size.Small">
+                        @(context.Item.Method == "MILK_RUN" ? "Milk Run" : "UPS NDA")
+                    </MudChip>
+                </CellTemplate>
+            </TemplateColumn>
+            <PropertyColumn Property="x => x.ShipDate" Title="Ship Date" Format="yyyy-MM-dd" />
+            <PropertyColumn Property="x => x.TrackingNumber" Title="Tracking #" />
+            <PropertyColumn Property="x => x.ItemCount" Title="Items" />
+            <PropertyColumn Property="x => x.TotalQuantity" Title="Total Qty" />
+        </Columns>
+        <ChildRowContent>
+            <MudCard Elevation="0" Class="pa-4">
+                <MudCardContent>
+                    <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+                        <thead>
+                            <tr>
+                                <th>Release #</th>
+                                <th>Customer</th>
+                                <th>Tool</th>
+                                <th>Description</th>
+                                <th>WO #</th>
+                                <th style="text-align:right">Qty</th>
+                                <th>Notes</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var evt in context.Item.Events)
+                            {
+                                <tr>
+                                    <td>@(evt.ReleaseNumber ?? "—")</td>
+                                    <td>@(evt.Release?.PurchaseOrder?.CustomerName ?? "—")</td>
+                                    <td>@evt.Tool.ToolCode</td>
+                                    <td>@evt.Tool.Description</td>
+                                    <td>@evt.WorkOrderNumber</td>
+                                    <td style="text-align:right">@evt.Quantity</td>
+                                    <td>@(evt.Notes ?? "")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                </MudCardContent>
+            </MudCard>
+        </ChildRowContent>
+        <PagerContent>
+            <MudDataGridPager T="ShipmentGroup" />
+        </PagerContent>
+    </MudDataGrid>
+</MudPaper>
+
+@code {
+    private List<ShipmentGroup> shipmentGroups = new();
+    private List<ShipmentGroup> filteredShipments = new();
+    private HashSet<ShipmentGroup> selectedShipments = new();
+    private bool loading = true;
+    private string searchString = "";
+    private string methodFilter = "All";
+
+    private bool HasSelection => selectedShipments.Count > 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadShipments();
+    }
+
+    private async Task LoadShipments()
+    {
+        loading = true;
+        try
+        {
+            var shipEvents = await DbContext.WOFlowEvents
+                .Include(e => e.Tool)
+                .Include(e => e.Release)
+                    .ThenInclude(r => r!.PurchaseOrder)
+                .Where(e => e.EventType == "Ship")
+                .OrderByDescending(e => e.Timestamp)
+                .ToListAsync();
+
+            shipmentGroups = shipEvents
+                .GroupBy(e =>
+                {
+                    // UPS NDA with tracking number: group by tracking number
+                    if (e.Method == "UPS_NDA" && !string.IsNullOrWhiteSpace(e.TrackingNumber))
+                        return e.TrackingNumber;
+
+                    // Otherwise group by (Method, Date)
+                    return $"{e.Method}|{e.Timestamp.Date:yyyy-MM-dd}";
+                })
+                .Select(g =>
+                {
+                    var first = g.First();
+                    var hasTracking = first.Method == "UPS_NDA" && !string.IsNullOrWhiteSpace(first.TrackingNumber);
+                    return new ShipmentGroup
+                    {
+                        GroupKey = g.Key,
+                        Method = first.Method ?? "",
+                        TrackingNumber = hasTracking ? first.TrackingNumber : null,
+                        ShipDate = g.Min(e => e.Timestamp).Date,
+                        TotalQuantity = g.Sum(e => e.Quantity),
+                        ItemCount = g.Count(),
+                        Events = g.OrderBy(e => e.ReleaseNumber).ThenBy(e => e.Tool.ToolCode).ToList()
+                    };
+                })
+                .OrderByDescending(sg => sg.ShipDate)
+                .ToList();
+
+            FilterShipments();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading past shipments: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void FilterShipments()
+    {
+        var result = shipmentGroups.AsEnumerable();
+
+        if (methodFilter != "All")
+            result = result.Where(sg => sg.Method == methodFilter);
+
+        if (!string.IsNullOrWhiteSpace(searchString))
+        {
+            var search = searchString.ToLower();
+            result = result.Where(sg =>
+                (sg.TrackingNumber?.ToLower().Contains(search) ?? false) ||
+                sg.Events.Any(e =>
+                    (e.ReleaseNumber?.ToLower().Contains(search) ?? false) ||
+                    (e.Tool?.ToolCode?.ToLower().Contains(search) ?? false) ||
+                    (e.WorkOrderNumber?.ToLower().Contains(search) ?? false)));
+        }
+
+        filteredShipments = result.ToList();
+    }
+
+    private async Task BulkDelete()
+    {
+        var count = selectedShipments.Count;
+        var eventCount = selectedShipments.Sum(sg => sg.Events.Count);
+        var confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            $"Permanently delete {count} shipment batch(es) ({eventCount} flow event records)?",
+            yesText: "Delete", cancelText: "Cancel");
+
+        if (confirm != true) return;
+
+        try
+        {
+            foreach (var group in selectedShipments)
+            {
+                DbContext.WOFlowEvents.RemoveRange(group.Events);
+            }
+
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"Deleted {count} shipment batch(es).", Severity.Success);
+            selectedShipments.Clear();
+            await LoadShipments();
+        }
+        catch (Exception ex)
+        {
+            var msg = ex.InnerException?.Message ?? ex.Message;
+            Snackbar.Add($"Error deleting: {msg}", Severity.Error);
+        }
+    }
+
+    private class ShipmentGroup
+    {
+        public string GroupKey { get; set; } = "";
+        public string Method { get; set; } = "";
+        public string? TrackingNumber { get; set; }
+        public DateTime ShipDate { get; set; }
+        public int TotalQuantity { get; set; }
+        public int ItemCount { get; set; }
+        public List<WOFlowEvent> Events { get; set; } = new();
+    }
+}

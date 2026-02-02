@@ -74,6 +74,12 @@
                     Past Work Orders
                 </button>
             </div>
+            <div class="nav-item">
+                <button class="nav-link @(IsActive(typeof(Pages.PastShipments)) ? "active" : "")"
+                        @onclick="@(() => OpenTab("Past Shipments", Icons.Material.Filled.LocalShipping, typeof(Pages.PastShipments)))">
+                    Past Shipments
+                </button>
+            </div>
         </div>
 
         <div class="nav-spacer"></div>

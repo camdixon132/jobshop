@@ -1,21 +1,21 @@
 html, body {
     font-family: 'Roboto', 'Helvetica Neue', Helvetica, Arial, sans-serif;
-    background-color: var(--mud-palette-background, #1a1a2e);
-    color: var(--mud-palette-text-primary);
+    background-color: #0d1117;
+    color: #c9d1d9;
 }
 
 a, .btn-link {
-    color: var(--mud-palette-primary);
+    color: #58a6ff;
 }
 
 .btn-primary {
-    color: var(--mud-palette-primary-text);
-    background-color: var(--mud-palette-primary);
-    border-color: var(--mud-palette-primary);
+    color: #ffffff;
+    background-color: #58a6ff;
+    border-color: #58a6ff;
 }
 
 .btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-check-input:focus {
-  box-shadow: 0 0 0 0.1rem var(--mud-palette-surface), 0 0 0 0.25rem var(--mud-palette-primary);
+    box-shadow: 0 0 0 0.1rem #161b22, 0 0 0 0.25rem #58a6ff;
 }
 
 .content {
@@ -27,15 +27,15 @@ h1:focus {
 }
 
 .valid.modified:not([type=checkbox]) {
-    outline: 1px solid var(--mud-palette-success);
+    outline: 1px solid #3fb950;
 }
 
 .invalid {
-    outline: 1px solid var(--mud-palette-error);
+    outline: 1px solid #f85149;
 }
 
 .validation-message {
-    color: var(--mud-palette-error);
+    color: #f85149;
 }
 
 .blazor-error-boundary {
@@ -49,5 +49,136 @@ h1:focus {
     }
 
 .darker-border-checkbox.form-check-input {
-    border-color: var(--mud-palette-lines-inputs);
+    border-color: #30363d;
+}
+
+/* ── MudBlazor global overrides ── */
+
+/* Tabs: clean border-bottom instead of heavy shadow */
+.mud-tabs-toolbar {
+    background-color: #161b22 !important;
+    border-bottom: 1px solid #30363d;
+}
+
+.mud-tab {
+    color: #8b949e !important;
+    font-size: 0.8125rem !important;
+    text-transform: none !important;
+    letter-spacing: normal !important;
+    min-width: auto !important;
+    padding: 0 1rem !important;
+}
+
+.mud-tab.mud-tab-active {
+    color: #c9d1d9 !important;
+}
+
+.mud-tab-slider {
+    background-color: #58a6ff !important;
+}
+
+/* Paper: subtle border, reduce heavy elevation look */
+.mud-paper {
+    border: 1px solid #30363d;
+}
+
+/* DataGrid: cleaner header */
+.mud-table .mud-table-head .mud-table-cell {
+    font-weight: 600;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #8b949e;
+    background-color: #161b22;
+    border-bottom-color: #30363d;
+}
+
+.mud-table .mud-table-body .mud-table-cell {
+    border-bottom-color: #21262d;
+}
+
+/* Simple table bordered: thinner borders */
+.mud-table.mud-table-bordered .mud-table-cell {
+    border-color: #30363d;
+}
+
+/* Chips: slightly smaller, rounded */
+.mud-chip {
+    font-size: 0.75rem;
+    font-weight: 500;
+    border-radius: 2em;
+}
+
+/* Dialogs: match surface */
+.mud-dialog {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+}
+
+/* Inputs: match border color */
+.mud-input-outlined .mud-input-outlined-border {
+    border-color: #30363d !important;
+}
+
+.mud-input-outlined:hover .mud-input-outlined-border {
+    border-color: #484f58 !important;
+}
+
+.mud-input-outlined.mud-input-focused .mud-input-outlined-border {
+    border-color: #58a6ff !important;
+}
+
+/* Select/Popover: match surface */
+.mud-popover {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+}
+
+/* Snackbar: clean look */
+.mud-snackbar {
+    background-color: #161b22 !important;
+    border: 1px solid #30363d;
+}
+
+/* Scrollbar: subtle, GitHub-like */
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: #0d1117;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #30363d;
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #484f58;
+}
+
+/* Alert: match theme */
+.mud-alert {
+    border-radius: 6px;
+}
+
+/* Button: slightly more rounded */
+.mud-button-root {
+    border-radius: 6px;
+    text-transform: none;
+    letter-spacing: normal;
+    font-weight: 500;
+    font-size: 0.8125rem;
+}
+
+/* Icon button: circular */
+.mud-icon-button {
+    border-radius: 6px;
+}
+
+/* Card: match borders */
+.mud-card {
+    border: 1px solid #30363d;
 }

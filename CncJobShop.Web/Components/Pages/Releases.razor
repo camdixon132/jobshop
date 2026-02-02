@@ -28,10 +28,10 @@
                           Immediate="true"
                           DebounceInterval="300"
                           ValueChanged="@((string s) => { searchString = s; FilterReleases(); })" />
-            <MudSelect T="string" Label="Status" Value="@statusFilter" ValueChanged="@((string s) => { statusFilter = s; FilterReleases(); })" Style="width: 150px;">
+            <MudSelect T="string" Label="Filter" Value="@statusFilter" ValueChanged="@((string s) => { statusFilter = s; FilterReleases(); })" Style="width: 180px;">
                 <MudSelectItem Value="@("All")">All Active</MudSelectItem>
-                <MudSelectItem Value="@("OPEN")">Open</MudSelectItem>
-                <MudSelectItem Value="@("PARTIAL")">Partial</MudSelectItem>
+                <MudSelectItem Value="@("Uncovered")">Uncovered</MudSelectItem>
+                <MudSelectItem Value="@("Overdue")">Overdue</MudSelectItem>
             </MudSelect>
         </MudStack>
         <MudStack Row="true" Spacing="2">
@@ -67,7 +67,7 @@
             <PropertyColumn Property="x => x.PurchaseOrder.CustomerName" Title="Customer" />
             <PropertyColumn Property="x => x.ReleaseDate" Title="Release Date" Format="yyyy-MM-dd" />
             <PropertyColumn Property="x => x.DueDate" Title="Due Date" Format="yyyy-MM-dd" />
-            <TemplateColumn Title="Status">
+            <TemplateColumn Title="Status" SortBy="@(new Func<Release, object>(x => IsUncovered(x) ? 0 : 1))">
                 <CellTemplate>
                     @if (IsUncovered(context.Item))
                     {
@@ -285,6 +285,8 @@
     private string searchString = "";
     private string statusFilter = "All";
 
+    [Parameter] public string InitialStatusFilter { get; set; } = "";
+
     // Track selected line items per release
     private Dictionary<int, HashSet<ReleaseLineItem>> selectedLineItems = new();
 
@@ -295,6 +297,8 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (!string.IsNullOrEmpty(InitialStatusFilter))
+            statusFilter = InitialStatusFilter;
         await LoadReleases();
     }
 
@@ -352,9 +356,13 @@
     {
         var result = releases.AsEnumerable();
 
-        if (statusFilter != "All")
+        if (statusFilter == "Uncovered")
         {
-            result = result.Where(r => r.Status == statusFilter);
+            result = result.Where(r => IsUncovered(r));
+        }
+        else if (statusFilter == "Overdue")
+        {
+            result = result.Where(r => r.IsOverdue());
         }
 
         if (!string.IsNullOrWhiteSpace(searchString))
