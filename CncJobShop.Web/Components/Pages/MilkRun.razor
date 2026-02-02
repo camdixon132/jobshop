@@ -5,6 +5,7 @@
 @using MudBlazor
 @inject ApplicationDbContext DbContext
 @inject IDialogService DialogService
+@using CncJobShop.Web.Helpers
 @inject ISnackbar Snackbar
 @rendermode InteractiveServer
 
@@ -42,7 +43,7 @@
                  Dense="true"
                  Hover="true"
                  Loading="@loading"
-                 RowsPerPage="10">
+                 RowsPerPage="100">
         <Columns>
             <PropertyColumn Property="x => x.ReleaseLineItem.Release.ReleaseNumber" Title="Release #" />
             <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
@@ -173,13 +174,15 @@
             {
                 item.Status = "SHIPPED";
 
+                var releaseId = item.ReleaseLineItem?.ReleaseId ?? item.ReleaseLineItem?.Release?.Id;
+
                 var flowEvent = new WOFlowEvent
                 {
                     EventType = "Ship",
                     WorkOrderNumber = item.WorkOrderNumber,
                     WorkOrderId = item.WorkOrderId,
                     ToolId = item.ToolId,
-                    ReleaseId = item.ReleaseLineItem?.Release?.Id,
+                    ReleaseId = releaseId,
                     ReleaseNumber = item.ReleaseLineItem?.Release?.ReleaseNumber,
                     Quantity = item.Quantity,
                     Method = item.Method,
@@ -188,14 +191,88 @@
                 };
 
                 DbContext.WOFlowEvents.Add(flowEvent);
+
+                // Consume the allocation that backs this milk run item
+                var allocation = await DbContext.Allocations
+                    .FirstOrDefaultAsync(a => a.ReleaseLineItemId == item.ReleaseLineItemId
+                        && a.WorkOrderId == item.WorkOrderId);
+
+                if (allocation != null)
+                {
+                    if (allocation.Quantity <= item.Quantity)
+                    {
+                        DbContext.Allocations.Remove(allocation);
+                    }
+                    else
+                    {
+                        allocation.Quantity -= item.Quantity;
+                    }
+                }
+
+                // Check if WO is fully consumed
+                if (item.WorkOrderId.HasValue)
+                {
+                    var wo = await DbContext.WorkOrders.FindAsync(item.WorkOrderId.Value);
+                    if (wo != null && wo.Status == "ACTIVE")
+                    {
+                        await KanbanCalculator.HydrateWorkOrders(DbContext, new[] { wo });
+                        // After this ship event is saved, the WO's remaining will drop by item.Quantity
+                        if (wo.QuantityRemaining - item.Quantity <= 0)
+                        {
+                            wo.Status = "COMPLETED";
+                            wo.DoneDisposition = "Shipped";
+                            wo.DoneDate = DateTime.UtcNow;
+                        }
+                    }
+                }
+
                 await DbContext.SaveChangesAsync();
+
+                // Update release status
+                if (releaseId.HasValue)
+                {
+                    await UpdateReleaseStatuses(new HashSet<int> { releaseId.Value });
+                    await DbContext.SaveChangesAsync();
+                }
 
                 Snackbar.Add($"Shipped {item.Quantity} x {item.Tool?.ToolCode}!", Severity.Success);
                 await LoadItems();
             }
             catch (Exception ex)
             {
-                Snackbar.Add($"Error shipping: {ex.Message}", Severity.Error);
+                var msg = ex.InnerException?.Message ?? ex.Message;
+                Snackbar.Add($"Error shipping: {msg}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task UpdateReleaseStatuses(HashSet<int> releaseIds)
+    {
+        if (releaseIds.Count == 0) return;
+
+        var releases = await DbContext.Releases
+            .Include(r => r.LineItems)
+            .Where(r => releaseIds.Contains(r.Id))
+            .ToListAsync();
+
+        var allLineItems = releases.SelectMany(r => r.LineItems).ToList();
+        await KanbanCalculator.HydrateReleaseLineItems(DbContext, allLineItems);
+
+        foreach (var release in releases)
+        {
+            if (release.Status == "CANCELLED") continue;
+
+            var allFullyShipped = release.LineItems.Count > 0
+                && release.LineItems.All(li => li.QuantityShipped >= li.QuantityOrdered);
+            var anyShipped = release.LineItems.Any(li => li.QuantityShipped > 0);
+
+            if (allFullyShipped)
+            {
+                release.Status = "FULFILLED";
+            }
+            else if (anyShipped)
+            {
+                release.Status = "PARTIAL";
             }
         }
     }

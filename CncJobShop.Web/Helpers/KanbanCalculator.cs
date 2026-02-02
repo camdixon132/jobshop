@@ -1,5 +1,6 @@
 using CncJobShop.Domain.Entities;
 using CncJobShop.Infrastructure.Data;
+using CncJobShop.Web.Models;
 using Microsoft.EntityFrameworkCore;
 
 namespace CncJobShop.Web.Helpers
@@ -147,6 +148,93 @@ namespace CncJobShop.Web.Helpers
             {
                 var alloc = allocatedFromInv.GetValueOrDefault(kvp.Key);
                 result[kvp.Key] = kvp.Value - alloc;
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Compute per-tool summary data for the Kanban Master grid.
+        /// Returns a dictionary keyed by ToolId.
+        /// </summary>
+        public static async Task<Dictionary<int, ToolSummary>> HydrateToolSummaries(
+            ApplicationDbContext db)
+        {
+            // InProcess: QuantityRemaining on ACTIVE work orders per tool
+            // QuantityRemaining = QuantityPlanned - Ship events - Inventory events
+            var woPlanned = await db.WorkOrders
+                .Where(wo => wo.Status == "ACTIVE")
+                .GroupBy(wo => wo.ToolId)
+                .Select(g => new { ToolId = g.Key, Total = g.Sum(wo => wo.QuantityPlanned) })
+                .ToDictionaryAsync(x => x.ToolId, x => x.Total);
+
+            var woConsumed = await db.WOFlowEvents
+                .Where(e => e.WorkOrderId != null && e.WorkOrder!.Status == "ACTIVE")
+                .GroupBy(e => e.ToolId)
+                .Select(g => new { ToolId = g.Key, Total = g.Sum(e => e.Quantity) })
+                .ToDictionaryAsync(x => x.ToolId, x => x.Total);
+
+            // Inventory: sum of InventoryLine.Quantity per tool
+            var inventory = await db.InventoryLines
+                .GroupBy(il => il.ToolId)
+                .Select(g => new { ToolId = g.Key, Total = g.Sum(il => il.Quantity) })
+                .ToDictionaryAsync(x => x.ToolId, x => x.Total);
+
+            // MilkRun: sum of MilkRunItem.Quantity where Status = "QUEUED" per tool
+            var milkRun = await db.MilkRunItems
+                .Where(m => m.Status == "QUEUED")
+                .GroupBy(m => m.ToolId)
+                .Select(g => new { ToolId = g.Key, Total = g.Sum(m => m.Quantity) })
+                .ToDictionaryAsync(x => x.ToolId, x => x.Total);
+
+            // Released: sum of (QuantityOrdered - shipped) across OPEN/PARTIAL releases per tool
+            var releasedOrdered = await db.ReleaseLineItems
+                .Where(rli => rli.Release.Status == "OPEN" || rli.Release.Status == "PARTIAL")
+                .GroupBy(rli => rli.ToolId)
+                .Select(g => new { ToolId = g.Key, Total = g.Sum(rli => rli.QuantityOrdered) })
+                .ToDictionaryAsync(x => x.ToolId, x => x.Total);
+
+            // Shipped against those open/partial releases
+            var openReleaseIds = await db.Releases
+                .Where(r => r.Status == "OPEN" || r.Status == "PARTIAL")
+                .Select(r => r.Id)
+                .ToListAsync();
+
+            var releasedShipped = await db.WOFlowEvents
+                .Where(e => e.EventType == "Ship" && e.ReleaseId != null && openReleaseIds.Contains(e.ReleaseId.Value))
+                .GroupBy(e => e.ToolId)
+                .Select(g => new { ToolId = g.Key, Total = g.Sum(e => e.Quantity) })
+                .ToDictionaryAsync(x => x.ToolId, x => x.Total);
+
+            // Shipped: total Ship events per tool (all time)
+            var shipped = await db.WOFlowEvents
+                .Where(e => e.EventType == "Ship")
+                .GroupBy(e => e.ToolId)
+                .Select(g => new { ToolId = g.Key, Total = g.Sum(e => e.Quantity) })
+                .ToDictionaryAsync(x => x.ToolId, x => x.Total);
+
+            // Collect all tool IDs
+            var allToolIds = new HashSet<int>();
+            foreach (var d in new[] { woPlanned, inventory, milkRun, releasedOrdered, shipped })
+                foreach (var k in d.Keys)
+                    allToolIds.Add(k);
+
+            var result = new Dictionary<int, ToolSummary>();
+            foreach (var toolId in allToolIds)
+            {
+                var planned = woPlanned.GetValueOrDefault(toolId);
+                var consumed = woConsumed.GetValueOrDefault(toolId);
+                var relOrdered = releasedOrdered.GetValueOrDefault(toolId);
+                var relShipped = releasedShipped.GetValueOrDefault(toolId);
+
+                result[toolId] = new ToolSummary
+                {
+                    InProcess = planned - consumed,
+                    Inventory = inventory.GetValueOrDefault(toolId),
+                    MilkRun = milkRun.GetValueOrDefault(toolId),
+                    Released = relOrdered - relShipped,
+                    Shipped = shipped.GetValueOrDefault(toolId)
+                };
             }
 
             return result;

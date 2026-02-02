@@ -1,4 +1,6 @@
-﻿@inherits LayoutComponentBase
+@inherits LayoutComponentBase
+@inject TabManager TabManager
+@implements IDisposable
 
 <div class="page">
     <div class="sidebar">
@@ -6,13 +8,31 @@
     </div>
 
     <main>
-        <div class="top-row px-4">
-            <a href="https://learn.microsoft.com/aspnet/core/" target="_blank">About</a>
+        <div class="tab-container">
+            @if (TabManager.OpenTabs.Count > 0)
+            {
+                <MudDynamicTabs @bind-ActivePanelIndex="activeIndex"
+                                CloseTab="@CloseTabCallback"
+                                Elevation="2"
+                                PanelClass="tab-panel-content"
+                                Rounded="true"
+                                ApplyEffectsToContainer="true"
+                                AddIconToolTip=""
+                                CloseIconToolTip="Close tab">
+                    @foreach (var tab in TabManager.OpenTabs)
+                    {
+                        <MudTabPanel @key="tab.Id"
+                                     Text="@tab.Title"
+                                     Icon="@tab.Icon"
+                                     ShowCloseIcon="@tab.IsCloseable"
+                                     Tag="@tab.Id">
+                            <DynamicComponent Type="@tab.ComponentType"
+                                              Parameters="@tab.Parameters" />
+                        </MudTabPanel>
+                    }
+                </MudDynamicTabs>
+            }
         </div>
-
-        <article class="content px-4">
-            @Body
-        </article>
     </main>
 </div>
 
@@ -21,3 +41,36 @@
     <a href="" class="reload">Reload</a>
     <a class="dismiss">🗙</a>
 </div>
+
+@code {
+    private int activeIndex
+    {
+        get => TabManager.ActiveTabIndex;
+        set => TabManager.ActivateTab(value);
+    }
+
+    protected override void OnInitialized()
+    {
+        TabManager.OnStateChanged += StateHasChanged;
+
+        // Open Dashboard tab by default if no tabs are open
+        if (TabManager.OpenTabs.Count == 0)
+        {
+            TabManager.OpenTab("Dashboard", Icons.Material.Filled.Dashboard,
+                typeof(Pages.Home), isCloseable: false);
+        }
+    }
+
+    private void CloseTabCallback(MudTabPanel panel)
+    {
+        if (panel.Tag is Guid tabId)
+        {
+            TabManager.CloseTab(tabId);
+        }
+    }
+
+    public void Dispose()
+    {
+        TabManager.OnStateChanged -= StateHasChanged;
+    }
+}

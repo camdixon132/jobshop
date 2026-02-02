@@ -16,6 +16,9 @@ builder.Services.AddRazorComponents()
 // Add MudBlazor services
 builder.Services.AddMudServices();
 
+// Add TabManager
+builder.Services.AddScoped<TabManager>();
+
 var app = builder.Build();
 
 // Handle --import command line argument

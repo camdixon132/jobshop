@@ -1,0 +1,420 @@
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Helpers
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+<MudText Typo="Typo.h4" Class="mb-2">New Work Order</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">Create work orders for manufacturing. Optionally link to a release for automatic allocation.</MudText>
+
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudText Typo="Typo.h6" Class="mb-3">Header</MudText>
+    <MudGrid>
+        <MudItem xs="12" sm="4">
+            <MudTextField T="string" @bind-Value="qbJobNumber" Label="QB Job #" Variant="Variant.Outlined" />
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudSelect T="string" @bind-Value="orderType" Label="Order Type" Variant="Variant.Outlined">
+                <MudSelectItem Value="@("Kanban")">Kanban</MudSelectItem>
+                <MudSelectItem Value="@("Spot Buy")">Spot Buy</MudSelectItem>
+                <MudSelectItem Value="@("Prototype")">Prototype</MudSelectItem>
+            </MudSelect>
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudDatePicker @bind-Date="woDate" Label="WO Date" Variant="Variant.Outlined" />
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudTextField T="string" @bind-Value="woParent" Label="WO Parent (e.g. W123)" Variant="Variant.Outlined" />
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudNumericField T="int" @bind-Value="termsWeeks" Label="Terms (weeks)" Variant="Variant.Outlined" Min="1" />
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudSelect T="int?" @bind-Value="selectedReleaseId" Label="Release ID (optional)" Variant="Variant.Outlined"
+                       Clearable="true">
+                @foreach (var r in availableReleases)
+                {
+                    <MudSelectItem T="int?" Value="@((int?)r.Id)">@r.ReleaseNumber (@r.Status)</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+    </MudGrid>
+
+    @if (selectedReleaseId.HasValue)
+    {
+        <MudStack Row="true" Spacing="2" Class="mt-2">
+            <MudButton Variant="Variant.Outlined" Color="Color.Info" OnClick="AutoFillFromRelease"
+                       StartIcon="@Icons.Material.Filled.AutoAwesome">
+                Auto-Fill from Release
+            </MudButton>
+        </MudStack>
+    }
+</MudPaper>
+
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-3">
+        <MudText Typo="Typo.h6">Tool Lines</MudText>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="AddLine">
+            Add Line
+        </MudButton>
+    </MudStack>
+
+    @if (toolLines.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info">No tool lines added yet. Click "Add Line" or select a release and auto-fill.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+            <thead>
+                <tr>
+                    <th style="width: 40px;">#</th>
+                    <th style="min-width: 200px;">Tool</th>
+                    <th style="width: 100px; text-align:right;">WO Qty</th>
+                    <th style="width: 160px;">Due Date</th>
+                    <th style="width: 120px;">Alt #</th>
+                    <th style="width: 60px; text-align:right;">Min</th>
+                    <th style="width: 60px; text-align:right;">Max</th>
+                    <th style="width: 80px; text-align:right;">In Process</th>
+                    <th style="width: 80px; text-align:right;">Inventory</th>
+                    <th style="width: 50px;"></th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (int i = 0; i < toolLines.Count; i++)
+                {
+                    var idx = i;
+                    var line = toolLines[idx];
+                    <tr>
+                        <td>@(idx + 1)</td>
+                        <td>
+                            <MudSelect T="int?" Value="@line.ToolId" Label="" Variant="Variant.Outlined"
+                                       Margin="Margin.Dense"
+                                       ValueChanged="@((int? val) => OnToolSelected(idx, val))">
+                                @foreach (var t in allTools)
+                                {
+                                    <MudSelectItem T="int?" Value="@((int?)t.Id)">@t.ToolCode - @t.Description</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </td>
+                        <td>
+                            <MudNumericField T="int" @bind-Value="line.Quantity" Variant="Variant.Outlined"
+                                             Margin="Margin.Dense" Min="1" />
+                        </td>
+                        <td>
+                            <MudDatePicker @bind-Date="line.DueDate" Variant="Variant.Outlined"
+                                           Margin="Margin.Dense" />
+                        </td>
+                        <td>
+                            <MudTextField T="string" @bind-Value="line.AltNumber" Variant="Variant.Outlined"
+                                          Margin="Margin.Dense" />
+                        </td>
+                        <td style="text-align:right; vertical-align: middle;">@line.MinStock</td>
+                        <td style="text-align:right; vertical-align: middle;">@line.MaxStock</td>
+                        <td style="text-align:right; vertical-align: middle;">@line.InProcess</td>
+                        <td style="text-align:right; vertical-align: middle;">@line.InventoryQty</td>
+                        <td>
+                            <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" Size="Size.Small"
+                                           OnClick="@(() => RemoveLine(idx))" />
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+</MudPaper>
+
+<MudStack Row="true" Justify="Justify.FlexEnd" Spacing="2">
+    <MudButton Variant="Variant.Outlined" OnClick="ClearForm">Clear</MudButton>
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save"
+               OnClick="PostWorkOrders" Disabled="@(toolLines.Count == 0 || posting)">
+        @if (posting)
+        {
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-2" />
+        }
+        Post Work Orders
+    </MudButton>
+</MudStack>
+
+@code {
+    // Optional parameter: pre-fill from a release
+    [Parameter] public int PreFillReleaseId { get; set; }
+
+    // Header fields
+    private string qbJobNumber = "";
+    private string orderType = "Kanban";
+    private DateTime? woDate = DateTime.Today;
+    private string woParent = "";
+    private int termsWeeks = 6;
+    private int? selectedReleaseId;
+    private bool posting = false;
+
+    // Reference data
+    private List<Release> availableReleases = new();
+    private List<Tool> allTools = new();
+    private Dictionary<int, int> toolInProcessQty = new();
+    private Dictionary<int, int> toolInventoryQty = new();
+
+    // Tool lines
+    private List<WoInputLine> toolLines = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadReferenceData();
+        await GenerateNextWoParent();
+
+        // Auto-fill if opened from a release
+        if (PreFillReleaseId > 0)
+        {
+            selectedReleaseId = PreFillReleaseId;
+            await AutoFillFromRelease();
+        }
+    }
+
+    private async Task LoadReferenceData()
+    {
+        availableReleases = await DbContext.Releases
+            .Include(r => r.PurchaseOrder)
+            .Where(r => r.Status == "OPEN" || r.Status == "PARTIAL")
+            .OrderByDescending(r => r.ReleaseDate)
+            .ToListAsync();
+
+        allTools = await DbContext.Tools
+            .Where(t => t.IsActive)
+            .OrderBy(t => t.ToolCode)
+            .ToListAsync();
+
+        // Pre-load WIP (in process) quantities per tool
+        var activeWos = await DbContext.WorkOrders
+            .Where(wo => wo.Status == "ACTIVE")
+            .ToListAsync();
+        await KanbanCalculator.HydrateWorkOrders(DbContext, activeWos);
+        toolInProcessQty = activeWos
+            .GroupBy(wo => wo.ToolId)
+            .ToDictionary(g => g.Key, g => g.Sum(wo => wo.QuantityRemaining));
+
+        // Pre-load inventory quantities per tool
+        toolInventoryQty = await KanbanCalculator.GetToolAvailableInventory(DbContext);
+    }
+
+    private async Task GenerateNextWoParent()
+    {
+        var maxParent = await DbContext.WorkOrders
+            .Where(wo => wo.WoParent != null && wo.WoParent.StartsWith("W"))
+            .Select(wo => wo.WoParent!)
+            .ToListAsync();
+
+        int maxNum = 0;
+        foreach (var p in maxParent)
+        {
+            var numPart = p.TrimStart('W');
+            if (int.TryParse(numPart, out int num) && num > maxNum)
+                maxNum = num;
+        }
+
+        woParent = $"W{(maxNum + 1).ToString("D3")}";
+    }
+
+    private async Task AutoFillFromRelease()
+    {
+        if (!selectedReleaseId.HasValue) return;
+
+        var release = await DbContext.Releases
+            .Include(r => r.PurchaseOrder)
+            .Include(r => r.LineItems)
+                .ThenInclude(li => li.Tool)
+            .FirstOrDefaultAsync(r => r.Id == selectedReleaseId.Value);
+
+        if (release == null)
+        {
+            Snackbar.Add("Release not found.", Severity.Warning);
+            return;
+        }
+
+        // Set header fields from release
+        orderType = "Kanban";
+        qbJobNumber = release.PurchaseOrder?.PoNumber ?? "";
+
+        // Hydrate line items to get QuantityShort
+        await KanbanCalculator.HydrateReleaseLineItems(DbContext, release.LineItems);
+
+        toolLines.Clear();
+        var dueDate = woDate?.AddDays(termsWeeks * 7);
+
+        foreach (var li in release.LineItems.Where(li => li.QuantityShort > 0))
+        {
+            var tool = li.Tool;
+            toolLines.Add(new WoInputLine
+            {
+                ToolId = tool.Id,
+                Quantity = li.QuantityShort,
+                DueDate = dueDate,
+                AltNumber = tool.QbJobNumber ?? "",
+                MinStock = tool.GetNumericMinStock().ToString(),
+                MaxStock = tool.MaxStock.ToString(),
+                InProcess = toolInProcessQty.GetValueOrDefault(tool.Id).ToString(),
+                InventoryQty = toolInventoryQty.GetValueOrDefault(tool.Id).ToString(),
+                ReleaseLineItemId = li.Id,
+                ShortQty = li.QuantityShort
+            });
+        }
+
+        if (toolLines.Count == 0)
+        {
+            Snackbar.Add("No short quantities found for this release.", Severity.Info);
+        }
+        else
+        {
+            Snackbar.Add($"Auto-filled {toolLines.Count} tool(s) from release.", Severity.Success);
+        }
+    }
+
+    private void AddLine()
+    {
+        toolLines.Add(new WoInputLine
+        {
+            DueDate = woDate?.AddDays(termsWeeks * 7),
+            Quantity = 1
+        });
+    }
+
+    private void RemoveLine(int index)
+    {
+        if (index >= 0 && index < toolLines.Count)
+            toolLines.RemoveAt(index);
+    }
+
+    private void OnToolSelected(int lineIndex, int? toolId)
+    {
+        if (lineIndex < 0 || lineIndex >= toolLines.Count) return;
+        var line = toolLines[lineIndex];
+        line.ToolId = toolId;
+
+        if (toolId.HasValue)
+        {
+            var tool = allTools.FirstOrDefault(t => t.Id == toolId.Value);
+            if (tool != null)
+            {
+                line.AltNumber = tool.QbJobNumber ?? "";
+                line.MinStock = tool.GetNumericMinStock().ToString();
+                line.MaxStock = tool.MaxStock.ToString();
+                line.InProcess = toolInProcessQty.GetValueOrDefault(tool.Id).ToString();
+                line.InventoryQty = toolInventoryQty.GetValueOrDefault(tool.Id).ToString();
+            }
+        }
+        else
+        {
+            line.AltNumber = "";
+            line.MinStock = "";
+            line.MaxStock = "";
+            line.InProcess = "";
+            line.InventoryQty = "";
+        }
+    }
+
+    private async Task PostWorkOrders()
+    {
+        // Validation
+        if (string.IsNullOrWhiteSpace(woParent))
+        {
+            Snackbar.Add("WO Parent is required.", Severity.Warning);
+            return;
+        }
+
+        var invalidLines = toolLines.Where(l => !l.ToolId.HasValue || l.Quantity <= 0).ToList();
+        if (invalidLines.Count > 0)
+        {
+            Snackbar.Add("All lines must have a tool selected and quantity > 0.", Severity.Warning);
+            return;
+        }
+
+        posting = true;
+        try
+        {
+            for (int i = 0; i < toolLines.Count; i++)
+            {
+                var line = toolLines[i];
+                var lineNum = i + 1;
+                var woNumber = $"{woParent}-{lineNum}";
+
+                var wo = new WorkOrder
+                {
+                    WorkOrderNumber = woNumber,
+                    ToolId = line.ToolId!.Value,
+                    QuantityPlanned = line.Quantity,
+                    CreatedDate = ToUtc(woDate) ?? DateTime.UtcNow,
+                    CreatedTimestamp = DateTime.UtcNow,
+                    Status = "ACTIVE",
+                    WoParent = woParent,
+                    LineNumber = lineNum,
+                    OrderType = orderType,
+                    DueDate = ToUtc(line.DueDate),
+                    AltNumber = line.AltNumber,
+                    QbJobNumber = qbJobNumber
+                };
+
+                DbContext.WorkOrders.Add(wo);
+                await DbContext.SaveChangesAsync(); // Save to get the WO Id
+
+                // Auto-allocate this WO to any open releases that need this tool
+                await AutoAllocator.AllocateNewWorkOrder(DbContext, wo);
+                await DbContext.SaveChangesAsync();
+            }
+
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"Created {toolLines.Count} work order(s) under {woParent}.", Severity.Success);
+
+            // Clear and prepare for next entry
+            await ClearForm();
+        }
+        catch (Exception ex)
+        {
+            var msg = ex.InnerException?.Message ?? ex.Message;
+            Snackbar.Add($"Error creating work orders: {msg}", Severity.Error);
+        }
+        finally
+        {
+            posting = false;
+        }
+    }
+
+    private static DateTime? ToUtc(DateTime? dt)
+    {
+        if (dt == null) return null;
+        return dt.Value.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(dt.Value, DateTimeKind.Utc)
+            : dt.Value.ToUniversalTime();
+    }
+
+    private async Task ClearForm()
+    {
+        qbJobNumber = "";
+        orderType = "Kanban";
+        woDate = DateTime.Today;
+        termsWeeks = 6;
+        selectedReleaseId = null;
+        toolLines.Clear();
+        await GenerateNextWoParent();
+        await LoadReferenceData();
+    }
+
+    private class WoInputLine
+    {
+        public int? ToolId { get; set; }
+        public int Quantity { get; set; } = 1;
+        public DateTime? DueDate { get; set; }
+        public string AltNumber { get; set; } = "";
+        public string MinStock { get; set; } = "";
+        public string MaxStock { get; set; } = "";
+        public string InProcess { get; set; } = "";
+        public string InventoryQty { get; set; } = "";
+
+        // Release link (if auto-filled)
+        public int? ReleaseLineItemId { get; set; }
+        public int ShortQty { get; set; }
+    }
+}

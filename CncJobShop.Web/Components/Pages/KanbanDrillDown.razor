@@ -1,0 +1,323 @@
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Helpers
+@using CncJobShop.Web.Models
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+@if (loading)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (tool == null)
+{
+    <MudAlert Severity="Severity.Error">Tool not found.</MudAlert>
+}
+else
+{
+    <MudText Typo="Typo.h5" GutterBottom="true">@tool.ToolCode — @tool.Description</MudText>
+    <MudStack Row="true" Spacing="4" Class="mb-2">
+        <MudText Typo="Typo.body2"><strong>GKN Job #:</strong> @(tool.JobNumber ?? "—")</MudText>
+        <MudText Typo="Typo.body2"><strong>QB Job #:</strong> @(tool.QbJobNumber ?? "—")</MudText>
+    </MudStack>
+
+    @* Summary cards *@
+    <MudGrid Class="mb-4">
+        <MudItem xs="12">
+            <MudPaper Class="pa-3">
+                <MudStack Row="true" Spacing="4" Justify="Justify.SpaceEvenly" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Min</MudText>
+                        <MudText Typo="Typo.h6">@tool.MinStockPolicy</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Max</MudText>
+                        <MudText Typo="Typo.h6">@tool.MaxStock</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">In Process</MudText>
+                        <MudText Typo="Typo.h6">@summary.InProcess</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Inventory</MudText>
+                        <MudText Typo="Typo.h6">@summary.Inventory</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Milk Run</MudText>
+                        <MudText Typo="Typo.h6">@summary.MilkRun</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Released</MudText>
+                        <MudText Typo="Typo.h6">@summary.Released</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">In House</MudText>
+                        <MudText Typo="Typo.h6" Color="@indicatorColor">@summary.InHouse</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Shipped</MudText>
+                        <MudText Typo="Typo.h6">@summary.Shipped</MudText>
+                    </MudStack>
+                </MudStack>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+
+    @* Active Work Orders *@
+    <MudText Typo="Typo.h6" Class="mt-4 mb-2">Active Work Orders</MudText>
+    @if (activeWorkOrders.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true">No active work orders.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+            <thead>
+                <tr>
+                    <th>WO #</th>
+                    <th>Qty Planned</th>
+                    <th>Remaining</th>
+                    <th>Stage</th>
+                    <th>Stage Date</th>
+                    <th>Due Date</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var wo in activeWorkOrders)
+                {
+                    <tr>
+                        <td>@wo.WorkOrderNumber</td>
+                        <td>@wo.QuantityPlanned</td>
+                        <td>@wo.QuantityRemaining</td>
+                        <td>@(wo.Stage ?? "—")</td>
+                        <td>@(wo.StageDate?.ToString("MM/dd/yyyy") ?? "—")</td>
+                        <td>@(wo.DueDate?.ToString("MM/dd/yyyy") ?? "—")</td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+
+    @* Inventory *@
+    <MudText Typo="Typo.h6" Class="mt-4 mb-2">Inventory</MudText>
+    @if (inventoryLines.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true">No inventory on hand.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+            <thead>
+                <tr>
+                    <th>Source WO</th>
+                    <th>Quantity</th>
+                    <th>Available</th>
+                    <th>Date</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var inv in inventoryLines)
+                {
+                    <tr>
+                        <td>@inv.SourceWorkOrderNumber</td>
+                        <td>@inv.Quantity</td>
+                        <td>@inv.QuantityAvailable</td>
+                        <td>@inv.InvTimestamp.ToString("MM/dd/yyyy")</td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+
+    @* Open Releases *@
+    <MudText Typo="Typo.h6" Class="mt-4 mb-2">Open Releases</MudText>
+    @if (openReleaseLines.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true">No open releases.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+            <thead>
+                <tr>
+                    <th>Release #</th>
+                    <th>Customer</th>
+                    <th>Qty Ordered</th>
+                    <th>Qty Shipped</th>
+                    <th>Qty Remaining</th>
+                    <th>Due Date</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var rl in openReleaseLines)
+                {
+                    <tr>
+                        <td>@rl.Release.ReleaseNumber</td>
+                        <td>@rl.Release.PurchaseOrder.CustomerName</td>
+                        <td>@rl.QuantityOrdered</td>
+                        <td>@rl.QuantityShipped</td>
+                        <td>@rl.QuantityRemaining</td>
+                        <td>@rl.Release.DueDate.ToString("MM/dd/yyyy")</td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+
+    @* Milk Run (Staged) *@
+    <MudText Typo="Typo.h6" Class="mt-4 mb-2">Milk Run (Staged)</MudText>
+    @if (milkRunItems.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true">No items staged.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+            <thead>
+                <tr>
+                    <th>WO #</th>
+                    <th>Release #</th>
+                    <th>Quantity</th>
+                    <th>Staged Date</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var mr in milkRunItems)
+                {
+                    <tr>
+                        <td>@mr.WorkOrderNumber</td>
+                        <td>@(mr.ReleaseLineItem?.Release?.ReleaseNumber ?? "—")</td>
+                        <td>@mr.Quantity</td>
+                        <td>@mr.StagedDate.ToString("MM/dd/yyyy")</td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+
+    @* Shipment History *@
+    <MudText Typo="Typo.h6" Class="mt-4 mb-2">Shipment History</MudText>
+    @if (shipEvents.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true">No shipments recorded.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+            <thead>
+                <tr>
+                    <th>Date</th>
+                    <th>WO #</th>
+                    <th>Release #</th>
+                    <th>Qty</th>
+                    <th>Method</th>
+                    <th>Tracking #</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var ev in shipEvents)
+                {
+                    <tr>
+                        <td>@ev.Timestamp.ToString("MM/dd/yyyy")</td>
+                        <td>@ev.WorkOrderNumber</td>
+                        <td>@(ev.ReleaseNumber ?? "—")</td>
+                        <td>@ev.Quantity</td>
+                        <td>@(ev.Method ?? "—")</td>
+                        <td>@(ev.TrackingNumber ?? "—")</td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+}
+
+@code {
+    [Parameter]
+    public int ToolId { get; set; }
+
+    private Tool? tool;
+    private ToolSummary summary = new();
+    private Color indicatorColor = Color.Default;
+    private bool loading = true;
+
+    private List<WorkOrder> activeWorkOrders = new();
+    private List<InventoryLine> inventoryLines = new();
+    private List<ReleaseLineItem> openReleaseLines = new();
+    private List<MilkRunItem> milkRunItems = new();
+    private List<WOFlowEvent> shipEvents = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task LoadData()
+    {
+        loading = true;
+        try
+        {
+            tool = await DbContext.Tools.FindAsync(ToolId);
+            if (tool == null) return;
+
+            activeWorkOrders = await DbContext.WorkOrders
+                .Where(wo => wo.ToolId == ToolId && wo.Status == "ACTIVE")
+                .OrderBy(wo => wo.CreatedDate)
+                .ToListAsync();
+
+            inventoryLines = await DbContext.InventoryLines
+                .Where(il => il.ToolId == ToolId)
+                .OrderBy(il => il.InvTimestamp)
+                .ToListAsync();
+
+            openReleaseLines = await DbContext.ReleaseLineItems
+                .Include(rli => rli.Release)
+                    .ThenInclude(r => r.PurchaseOrder)
+                .Where(rli => rli.ToolId == ToolId &&
+                    (rli.Release.Status == "OPEN" || rli.Release.Status == "PARTIAL"))
+                .OrderBy(rli => rli.Release.DueDate)
+                .ToListAsync();
+
+            milkRunItems = await DbContext.MilkRunItems
+                .Include(m => m.ReleaseLineItem)
+                    .ThenInclude(rli => rli.Release)
+                .Where(m => m.ToolId == ToolId && m.Status == "QUEUED")
+                .OrderBy(m => m.StagedDate)
+                .ToListAsync();
+
+            shipEvents = await DbContext.WOFlowEvents
+                .Where(e => e.ToolId == ToolId && e.EventType == "Ship")
+                .OrderByDescending(e => e.Timestamp)
+                .ToListAsync();
+
+            // Hydrate calculated properties
+            await KanbanCalculator.HydrateWorkOrders(DbContext, activeWorkOrders);
+            await KanbanCalculator.HydrateInventoryLines(DbContext, inventoryLines);
+            await KanbanCalculator.HydrateReleaseLineItems(DbContext, openReleaseLines);
+
+            // Build summary
+            var summaries = await KanbanCalculator.HydrateToolSummaries(DbContext);
+            summary = summaries.GetValueOrDefault(ToolId, new ToolSummary());
+
+            // Indicator
+            if (summary.InHouse < summary.Released)
+                indicatorColor = Color.Error;
+            else if (!tool.IsOrderPolicy() && tool.GetNumericMinStock() > 0 &&
+                     summary.InHouse < summary.Released + tool.GetNumericMinStock())
+                indicatorColor = Color.Warning;
+            else
+                indicatorColor = Color.Default;
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading drill-down data: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+}

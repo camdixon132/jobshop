@@ -15,7 +15,12 @@
       "Bash(dotnet tool install:*)",
       "Bash(dotnet dotnet-ef:*)",
       "Bash(dotnet run:*)",
-      "Bash(findstr:*)"
+      "Bash(findstr:*)",
+      "Bash(tree:*)",
+      "Bash(dir:*)",
+      "Bash(del \"\\\\?\\\\C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\NUL\")",
+      "Bash(cmd.exe /c 'del \"\"\\\\\\\\?\\\\C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\NUL\"\"')",
+      "Bash(powershell.exe -Command \"Remove-Item -LiteralPath ''\\\\?\\\\C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\NUL'' -Force\")"
     ]
   }
 }

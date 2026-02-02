@@ -74,6 +74,11 @@ namespace CncJobShop.Infrastructure.Data
         public DbSet<WOFlowEvent> WOFlowEvents { get; set; } = null!;
 
         /// <summary>
+        /// Work Order Stage Logs - audit trail of stage transitions
+        /// </summary>
+        public DbSet<WorkOrderStageLog> WorkOrderStageLogs { get; set; } = null!;
+
+        /// <summary>
         /// OnModelCreating - this is where we configure relationships, indexes, and constraints
         /// Think of this as defining the "rules" for how tables relate to each other
         /// </summary>
@@ -224,6 +229,17 @@ namespace CncJobShop.Infrastructure.Data
                     .HasForeignKey(mr => mr.WorkOrderId)
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired(false);
+            });
+
+            // Configure WorkOrderStageLog entity
+            modelBuilder.Entity<WorkOrderStageLog>(entity =>
+            {
+                entity.HasIndex(sl => sl.WorkOrderId);
+
+                entity.HasOne(sl => sl.WorkOrder)
+                    .WithMany(wo => wo.StageLogs)
+                    .HasForeignKey(sl => sl.WorkOrderId)
+                    .OnDelete(DeleteBehavior.Cascade);
             });
 
             // Configure WOFlowEvent entity

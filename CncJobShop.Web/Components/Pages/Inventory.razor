@@ -68,12 +68,21 @@
                       Immediate="true"
                       DebounceInterval="300"
                       ValueChanged="@((string s) => { searchString = s; FilterInventory(); })" />
-        <MudButton Variant="Variant.Filled"
-                   Color="Color.Primary"
-                   StartIcon="@Icons.Material.Filled.Add"
-                   OnClick="OpenAddInventoryDialog">
-            Add Inventory
-        </MudButton>
+        <MudStack Row="true" Spacing="2">
+            <MudButton Variant="Variant.Outlined"
+                       Color="Color.Error"
+                       StartIcon="@Icons.Material.Filled.Delete"
+                       Disabled="@(!HasSelection)"
+                       OnClick="BulkDeleteInventory">
+                Delete (@selectedInventory.Count)
+            </MudButton>
+            <MudButton Variant="Variant.Filled"
+                       Color="Color.Primary"
+                       StartIcon="@Icons.Material.Filled.Add"
+                       OnClick="OpenAddInventoryDialog">
+                Add Inventory
+            </MudButton>
+        </MudStack>
     </MudStack>
 
     <MudDataGrid T="InventoryLine"
@@ -81,8 +90,11 @@
                  Dense="true"
                  Hover="true"
                  Loading="@loading"
-                 RowsPerPage="10">
+                 RowsPerPage="100"
+                 MultiSelection="true"
+                 @bind-SelectedItems="selectedInventory">
         <Columns>
+            <SelectColumn T="InventoryLine" />
             <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
             <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
             <PropertyColumn Property="x => x.SourceWorkOrderNumber" Title="Source WO" />
@@ -116,9 +128,12 @@
 @code {
     private List<InventoryLine> inventoryLines = new();
     private List<InventoryLine> filteredInventory = new();
+    private HashSet<InventoryLine> selectedInventory = new();
     private List<ToolInventorySummary> toolSummary = new();
     private bool loading = true;
     private string searchString = "";
+
+    private bool HasSelection => selectedInventory.Count > 0;
 
     protected override async Task OnInitializedAsync()
     {
@@ -213,6 +228,41 @@
             {
                 Snackbar.Add($"Error adding inventory: {ex.Message}", Severity.Error);
             }
+        }
+    }
+
+    private async Task BulkDeleteInventory()
+    {
+        var count = selectedInventory.Count;
+        var confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            $"Delete {count} inventory line(s)? This will also remove any allocations from these lines.",
+            yesText: "Delete", cancelText: "Cancel");
+
+        if (confirm != true) return;
+
+        try
+        {
+            foreach (var inv in selectedInventory)
+            {
+                // Remove allocations referencing this inventory line
+                var allocations = await DbContext.Allocations
+                    .Where(a => a.InventoryLineId == inv.Id)
+                    .ToListAsync();
+                DbContext.Allocations.RemoveRange(allocations);
+
+                DbContext.InventoryLines.Remove(inv);
+            }
+
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"Deleted {count} inventory line(s).", Severity.Success);
+            selectedInventory.Clear();
+            await LoadInventory();
+        }
+        catch (Exception ex)
+        {
+            var msg = ex.InnerException?.Message ?? ex.Message;
+            Snackbar.Add($"Error deleting inventory: {msg}", Severity.Error);
         }
     }
 

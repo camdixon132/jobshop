@@ -1,0 +1,213 @@
+@page "/pastreleases"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Helpers
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+<PageTitle>Past Releases</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-2">Past Releases</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">Fully fulfilled and cancelled releases.</MudText>
+
+<MudPaper Elevation="2" Class="pa-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
+        <MudStack Row="true" Spacing="4">
+            <MudTextField T="string"
+                          Value="@searchString"
+                          Placeholder="Search past releases..."
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Filled.Search"
+                          IconSize="Size.Medium"
+                          Class="mt-0"
+                          Immediate="true"
+                          DebounceInterval="300"
+                          ValueChanged="@((string s) => { searchString = s; FilterReleases(); })" />
+            <MudSelect T="string" Label="Status" Value="@statusFilter" ValueChanged="@((string s) => { statusFilter = s; FilterReleases(); })" Style="width: 150px;">
+                <MudSelectItem Value="@("All")">All</MudSelectItem>
+                <MudSelectItem Value="@("FULFILLED")">Fulfilled</MudSelectItem>
+                <MudSelectItem Value="@("CANCELLED")">Cancelled</MudSelectItem>
+            </MudSelect>
+        </MudStack>
+        <MudButton Variant="Variant.Outlined"
+                   Color="Color.Error"
+                   StartIcon="@Icons.Material.Filled.Delete"
+                   Disabled="@(!HasSelection)"
+                   OnClick="BulkDelete">
+            Delete (@selectedReleases.Count)
+        </MudButton>
+    </MudStack>
+
+    <MudDataGrid T="Release"
+                 Items="@filteredReleases"
+                 Dense="true"
+                 Hover="true"
+                 Loading="@loading"
+                 RowsPerPage="100"
+                 MultiSelection="true"
+                 @bind-SelectedItems="selectedReleases">
+        <Columns>
+            <SelectColumn T="Release" />
+            <HierarchyColumn T="Release" />
+            <PropertyColumn Property="x => x.ReleaseNumber" Title="Release #" />
+            <PropertyColumn Property="x => x.PurchaseOrder.PoNumber" Title="PO #" />
+            <PropertyColumn Property="x => x.PurchaseOrder.CustomerName" Title="Customer" />
+            <PropertyColumn Property="x => x.ReleaseDate" Title="Release Date" Format="yyyy-MM-dd" />
+            <PropertyColumn Property="x => x.DueDate" Title="Due Date" Format="yyyy-MM-dd" />
+            <TemplateColumn Title="Status">
+                <CellTemplate>
+                    <MudChip T="string"
+                             Color="@(context.Item.Status == "FULFILLED" ? Color.Success : Color.Default)"
+                             Size="Size.Small">
+                        @context.Item.Status
+                    </MudChip>
+                </CellTemplate>
+            </TemplateColumn>
+        </Columns>
+        <ChildRowContent>
+            <MudCard Elevation="0" Class="pa-4">
+                <MudCardContent>
+                    <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+                        <thead>
+                            <tr>
+                                <th>Tool Code</th>
+                                <th>Description</th>
+                                <th style="text-align:right">Ordered</th>
+                                <th style="text-align:right">Shipped</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var li in context.Item.LineItems)
+                            {
+                                <tr>
+                                    <td>@li.Tool.ToolCode</td>
+                                    <td>@li.Tool.Description</td>
+                                    <td style="text-align:right">@li.QuantityOrdered</td>
+                                    <td style="text-align:right">@li.QuantityShipped</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                </MudCardContent>
+            </MudCard>
+        </ChildRowContent>
+        <PagerContent>
+            <MudDataGridPager T="Release" />
+        </PagerContent>
+    </MudDataGrid>
+</MudPaper>
+
+@code {
+    private List<Release> releases = new();
+    private List<Release> filteredReleases = new();
+    private HashSet<Release> selectedReleases = new();
+    private bool loading = true;
+    private string searchString = "";
+    private string statusFilter = "All";
+
+    private bool HasSelection => selectedReleases.Count > 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadReleases();
+    }
+
+    private async Task LoadReleases()
+    {
+        loading = true;
+        try
+        {
+            releases = await DbContext.Releases
+                .Include(r => r.PurchaseOrder)
+                .Include(r => r.LineItems)
+                    .ThenInclude(li => li.Tool)
+                .Where(r => r.Status == "FULFILLED" || r.Status == "CANCELLED")
+                .OrderByDescending(r => r.DueDate)
+                .ToListAsync();
+
+            // Hydrate shipped quantities for display
+            var allLineItems = releases.SelectMany(r => r.LineItems).ToList();
+            await KanbanCalculator.HydrateReleaseLineItems(DbContext, allLineItems);
+
+            FilterReleases();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading past releases: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void FilterReleases()
+    {
+        var result = releases.AsEnumerable();
+
+        if (statusFilter != "All")
+            result = result.Where(r => r.Status == statusFilter);
+
+        if (!string.IsNullOrWhiteSpace(searchString))
+        {
+            var search = searchString.ToLower();
+            result = result.Where(r =>
+                (r.ReleaseNumber?.ToLower().Contains(search) ?? false) ||
+                (r.PurchaseOrder?.PoNumber?.ToLower().Contains(search) ?? false) ||
+                (r.PurchaseOrder?.CustomerName?.ToLower().Contains(search) ?? false));
+        }
+
+        filteredReleases = result.ToList();
+    }
+
+    private async Task BulkDelete()
+    {
+        var count = selectedReleases.Count;
+        var confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            $"Permanently delete {count} past release(s) and all their line items, allocations, and milk run items?",
+            yesText: "Delete", cancelText: "Cancel");
+
+        if (confirm != true) return;
+
+        try
+        {
+            foreach (var release in selectedReleases)
+            {
+                foreach (var li in release.LineItems)
+                {
+                    var allocations = await DbContext.Allocations.Where(a => a.ReleaseLineItemId == li.Id).ToListAsync();
+                    DbContext.Allocations.RemoveRange(allocations);
+
+                    var milkRunItems = await DbContext.MilkRunItems.Where(m => m.ReleaseLineItemId == li.Id).ToListAsync();
+                    DbContext.MilkRunItems.RemoveRange(milkRunItems);
+                }
+
+                // Flow events referencing this release
+                var flowEvents = await DbContext.WOFlowEvents.Where(e => e.ReleaseId == release.Id).ToListAsync();
+                foreach (var fe in flowEvents)
+                {
+                    fe.ReleaseId = null;
+                    fe.ReleaseNumber = null;
+                }
+
+                // EF cascade will handle ReleaseLineItems
+                DbContext.Releases.Remove(release);
+            }
+
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"Deleted {count} past release(s).", Severity.Success);
+            selectedReleases.Clear();
+            await LoadReleases();
+        }
+        catch (Exception ex)
+        {
+            var msg = ex.InnerException?.Message ?? ex.Message;
+            Snackbar.Add($"Error deleting: {msg}", Severity.Error);
+        }
+    }
+}

@@ -1,0 +1,108 @@
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Web.Models
+
+<MudDialog>
+    <DialogContent>
+        <MudText Typo="Typo.body2" Class="mb-4">@GetActionDescription()</MudText>
+
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+            <thead>
+                <tr>
+                    <th>WO #</th>
+                    <th>Tool</th>
+                    <th style="text-align:right">Remaining</th>
+                    <th style="text-align:right; width: 140px;">Qty to Move</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var line in Lines)
+                {
+                    <tr>
+                        <td>@line.WorkOrder.WorkOrderNumber</td>
+                        <td>@line.WorkOrder.Tool?.ToolCode</td>
+                        <td style="text-align:right">@line.MaxQuantity</td>
+                        <td style="text-align:right">
+                            <MudNumericField T="int"
+                                             @bind-Value="line.Quantity"
+                                             Min="0"
+                                             Max="@line.MaxQuantity"
+                                             Variant="Variant.Outlined"
+                                             Margin="Margin.Dense"
+                                             HideSpinButtons="false"
+                                             Style="max-width: 120px;" />
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+
+        @if (ActionType == "UPS_NDA")
+        {
+            <MudTextField T="string"
+                          @bind-Value="TrackingNumber"
+                          Label="UPS Tracking Number"
+                          Variant="Variant.Outlined"
+                          Class="mt-4"
+                          Required="true" />
+        }
+
+        @if (!string.IsNullOrEmpty(validationMessage))
+        {
+            <MudAlert Severity="Severity.Warning" Class="mt-2">@validationMessage</MudAlert>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Submit">
+            @GetSubmitLabel()
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter] public List<BulkActionLine> Lines { get; set; } = new();
+    [Parameter] public string ActionType { get; set; } = "";
+
+    public string TrackingNumber { get; set; } = "";
+
+    private string? validationMessage;
+
+    private string GetActionDescription() => ActionType switch
+    {
+        "Inventory" => "Post selected work orders to inventory. Adjust quantities as needed.",
+        "MilkRun" => "Queue allocated work orders to the Milk Run. Adjust quantities as needed.",
+        "UPS_NDA" => "Ship selected work orders via UPS Next Day Air. Enter tracking number below.",
+        _ => ""
+    };
+
+    private string GetSubmitLabel() => ActionType switch
+    {
+        "Inventory" => "Post to Inventory",
+        "MilkRun" => "Queue to Milk Run",
+        "UPS_NDA" => "Ship UPS NDA",
+        _ => "Submit"
+    };
+
+    private void Cancel() => MudDialog.Cancel();
+
+    private void Submit()
+    {
+        var activeLines = Lines.Where(l => l.Quantity > 0).ToList();
+
+        if (activeLines.Count == 0)
+        {
+            validationMessage = "At least one line must have a quantity greater than 0.";
+            return;
+        }
+
+        if (ActionType == "UPS_NDA" && string.IsNullOrWhiteSpace(TrackingNumber))
+        {
+            validationMessage = "Tracking number is required for UPS NDA shipments.";
+            return;
+        }
+
+        MudDialog.Close(DialogResult.Ok(activeLines));
+    }
+}

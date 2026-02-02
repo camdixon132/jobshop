@@ -1,0 +1,177 @@
+@page "/pastworkorders"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Helpers
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+<PageTitle>Past Work Orders</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-2">Past Work Orders</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">Completed and cancelled work orders -- fully shipped or posted to inventory.</MudText>
+
+<MudPaper Elevation="2" Class="pa-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
+        <MudStack Row="true" Spacing="4">
+            <MudTextField T="string"
+                          Value="@searchString"
+                          Placeholder="Search past work orders..."
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Filled.Search"
+                          IconSize="Size.Medium"
+                          Class="mt-0"
+                          Immediate="true"
+                          DebounceInterval="300"
+                          ValueChanged="@((string s) => { searchString = s; FilterWorkOrders(); })" />
+            <MudSelect T="string" Label="Status" Value="@statusFilter" ValueChanged="@((string s) => { statusFilter = s; FilterWorkOrders(); })" Style="width: 150px;">
+                <MudSelectItem Value="@("All")">All</MudSelectItem>
+                <MudSelectItem Value="@("COMPLETED")">Completed</MudSelectItem>
+                <MudSelectItem Value="@("CANCELLED")">Cancelled</MudSelectItem>
+            </MudSelect>
+        </MudStack>
+        <MudButton Variant="Variant.Outlined"
+                   Color="Color.Error"
+                   StartIcon="@Icons.Material.Filled.Delete"
+                   Disabled="@(!HasSelection)"
+                   OnClick="BulkDelete">
+            Delete (@selectedWorkOrders.Count)
+        </MudButton>
+    </MudStack>
+
+    <MudDataGrid T="WorkOrder"
+                 Items="@filteredWorkOrders"
+                 Dense="true"
+                 Hover="true"
+                 Loading="@loading"
+                 RowsPerPage="100"
+                 MultiSelection="true"
+                 @bind-SelectedItems="selectedWorkOrders">
+        <Columns>
+            <SelectColumn T="WorkOrder" />
+            <PropertyColumn Property="x => x.WorkOrderNumber" Title="WO #" />
+            <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
+            <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
+            <PropertyColumn Property="x => x.QuantityPlanned" Title="Planned" />
+            <TemplateColumn Title="Status">
+                <CellTemplate>
+                    <MudChip T="string"
+                             Color="@(context.Item.Status == "COMPLETED" ? Color.Success : Color.Default)"
+                             Size="Size.Small">
+                        @context.Item.Status
+                    </MudChip>
+                </CellTemplate>
+            </TemplateColumn>
+            <PropertyColumn Property="x => x.DoneDisposition" Title="Disposition" />
+            <TemplateColumn Title="Completed">
+                <CellTemplate>
+                    @(context.Item.DoneDate?.ToString("yyyy-MM-dd") ?? "")
+                </CellTemplate>
+            </TemplateColumn>
+            <PropertyColumn Property="x => x.WoParent" Title="WO Parent" />
+            <PropertyColumn Property="x => x.OrderType" Title="Type" />
+        </Columns>
+        <PagerContent>
+            <MudDataGridPager T="WorkOrder" />
+        </PagerContent>
+    </MudDataGrid>
+</MudPaper>
+
+@code {
+    private List<WorkOrder> workOrders = new();
+    private List<WorkOrder> filteredWorkOrders = new();
+    private HashSet<WorkOrder> selectedWorkOrders = new();
+    private bool loading = true;
+    private string searchString = "";
+    private string statusFilter = "All";
+
+    private bool HasSelection => selectedWorkOrders.Count > 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadWorkOrders();
+    }
+
+    private async Task LoadWorkOrders()
+    {
+        loading = true;
+        try
+        {
+            workOrders = await DbContext.WorkOrders
+                .Include(wo => wo.Tool)
+                .Where(wo => wo.Status == "COMPLETED" || wo.Status == "CANCELLED")
+                .OrderByDescending(wo => wo.DoneDate ?? wo.CreatedDate)
+                .ToListAsync();
+
+            FilterWorkOrders();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading past work orders: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void FilterWorkOrders()
+    {
+        var result = workOrders.AsEnumerable();
+
+        if (statusFilter != "All")
+            result = result.Where(wo => wo.Status == statusFilter);
+
+        if (!string.IsNullOrWhiteSpace(searchString))
+        {
+            var search = searchString.ToLower();
+            result = result.Where(wo =>
+                (wo.WorkOrderNumber?.ToLower().Contains(search) ?? false) ||
+                (wo.Tool?.ToolCode?.ToLower().Contains(search) ?? false) ||
+                (wo.Tool?.Description?.ToLower().Contains(search) ?? false));
+        }
+
+        filteredWorkOrders = result.ToList();
+    }
+
+    private async Task BulkDelete()
+    {
+        var count = selectedWorkOrders.Count;
+        var confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            $"Permanently delete {count} past work order(s) and their related records?",
+            yesText: "Delete", cancelText: "Cancel");
+
+        if (confirm != true) return;
+
+        try
+        {
+            foreach (var wo in selectedWorkOrders)
+            {
+                var allocations = await DbContext.Allocations.Where(a => a.WorkOrderId == wo.Id).ToListAsync();
+                DbContext.Allocations.RemoveRange(allocations);
+
+                var flowEvents = await DbContext.WOFlowEvents.Where(e => e.WorkOrderId == wo.Id).ToListAsync();
+                DbContext.WOFlowEvents.RemoveRange(flowEvents);
+
+                var milkRunItems = await DbContext.MilkRunItems.Where(m => m.WorkOrderId == wo.Id).ToListAsync();
+                DbContext.MilkRunItems.RemoveRange(milkRunItems);
+
+                DbContext.WorkOrders.Remove(wo);
+            }
+
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"Deleted {count} past work order(s).", Severity.Success);
+            selectedWorkOrders.Clear();
+            await LoadWorkOrders();
+        }
+        catch (Exception ex)
+        {
+            var msg = ex.InnerException?.Message ?? ex.Message;
+            Snackbar.Add($"Error deleting: {msg}", Severity.Error);
+        }
+    }
+}

@@ -7,6 +7,7 @@
 @inject ApplicationDbContext DbContext
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
+@inject TabManager TabManager
 @rendermode InteractiveServer
 
 <PageTitle>Releases</PageTitle>
@@ -28,19 +29,26 @@
                           DebounceInterval="300"
                           ValueChanged="@((string s) => { searchString = s; FilterReleases(); })" />
             <MudSelect T="string" Label="Status" Value="@statusFilter" ValueChanged="@((string s) => { statusFilter = s; FilterReleases(); })" Style="width: 150px;">
-                <MudSelectItem Value="@("All")">All</MudSelectItem>
+                <MudSelectItem Value="@("All")">All Active</MudSelectItem>
                 <MudSelectItem Value="@("OPEN")">Open</MudSelectItem>
                 <MudSelectItem Value="@("PARTIAL")">Partial</MudSelectItem>
-                <MudSelectItem Value="@("FULFILLED")">Fulfilled</MudSelectItem>
-                <MudSelectItem Value="@("CANCELLED")">Cancelled</MudSelectItem>
             </MudSelect>
         </MudStack>
-        <MudButton Variant="Variant.Filled"
-                   Color="Color.Primary"
-                   StartIcon="@Icons.Material.Filled.Add"
-                   OnClick="OpenAddReleaseDialog">
-            Add Release
-        </MudButton>
+        <MudStack Row="true" Spacing="2">
+            <MudButton Variant="Variant.Outlined"
+                       Color="Color.Error"
+                       StartIcon="@Icons.Material.Filled.Delete"
+                       Disabled="@(selectedReleases.Count == 0)"
+                       OnClick="BulkDeleteReleases">
+                Delete (@selectedReleases.Count)
+            </MudButton>
+            <MudButton Variant="Variant.Filled"
+                       Color="Color.Primary"
+                       StartIcon="@Icons.Material.Filled.Add"
+                       OnClick="OpenAddReleaseDialog">
+                Add Release
+            </MudButton>
+        </MudStack>
     </MudStack>
 
     <MudDataGrid T="Release"
@@ -48,8 +56,11 @@
                  Dense="true"
                  Hover="true"
                  Loading="@loading"
-                 RowsPerPage="10">
+                 RowsPerPage="100"
+                 MultiSelection="true"
+                 @bind-SelectedItems="selectedReleases">
         <Columns>
+            <SelectColumn T="Release" />
             <HierarchyColumn T="Release" />
             <PropertyColumn Property="x => x.ReleaseNumber" Title="Release #" />
             <PropertyColumn Property="x => x.PurchaseOrder.PoNumber" Title="PO #" />
@@ -58,11 +69,14 @@
             <PropertyColumn Property="x => x.DueDate" Title="Due Date" Format="yyyy-MM-dd" />
             <TemplateColumn Title="Status">
                 <CellTemplate>
-                    <MudChip T="string"
-                             Color="@GetStatusColor(context.Item.Status)"
-                             Size="Size.Small">
-                        @context.Item.Status
-                    </MudChip>
+                    @if (IsUncovered(context.Item))
+                    {
+                        <MudChip T="string" Color="Color.Warning" Size="Size.Small">UNCOVERED</MudChip>
+                    }
+                    else
+                    {
+                        <MudChip T="string" Color="Color.Success" Size="Size.Small">COVERED</MudChip>
+                    }
                     @if (context.Item.IsOverdue())
                     {
                         <MudChip T="string" Color="Color.Error" Size="Size.Small">OVERDUE</MudChip>
@@ -78,14 +92,48 @@
             </TemplateColumn>
         </Columns>
         <ChildRowContent>
+            @{
+                var release = context.Item;
+                var releaseId = release.Id;
+                if (!selectedLineItems.ContainsKey(releaseId))
+                    selectedLineItems[releaseId] = new HashSet<ReleaseLineItem>();
+                var selected = selectedLineItems[releaseId];
+            }
             <MudCard Elevation="0" Class="pa-4">
                 <MudCardHeader>
-                    <MudText Typo="Typo.h6">Line Items for @context.Item.ReleaseNumber</MudText>
+                    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Style="width:100%;">
+                        <MudText Typo="Typo.h6">Line Items for @release.ReleaseNumber</MudText>
+                        <MudStack Row="true" Spacing="2">
+                            <MudButton Variant="Variant.Outlined"
+                                       Color="Color.Primary"
+                                       Size="Size.Small"
+                                       StartIcon="@Icons.Material.Filled.NoteAdd"
+                                       Disabled="@(selected.Count == 0)"
+                                       OnClick="@(() => CreateWorkOrderFromRelease(release, selected))">
+                                Create Work Order (@selected.Count)
+                            </MudButton>
+                            <MudButton Variant="Variant.Outlined"
+                                       Color="Color.Error"
+                                       Size="Size.Small"
+                                       StartIcon="@Icons.Material.Filled.Delete"
+                                       Disabled="@(selected.Count == 0)"
+                                       OnClick="@(() => DeleteSelectedLines(release, selected))">
+                                Delete Lines (@selected.Count)
+                            </MudButton>
+                        </MudStack>
+                    </MudStack>
                 </MudCardHeader>
                 <MudCardContent>
                     <MudSimpleTable Dense="true" Hover="true" Bordered="true">
                         <thead>
                             <tr>
+                                <th style="width: 40px;">
+                                    <MudCheckBox T="bool"
+                                                 Value="@(release.LineItems.Count > 0 && selected.Count == release.LineItems.Count)"
+                                                 ValueChanged="@((bool val) => ToggleAllLines(release, val))"
+                                                 Dense="true" />
+                                </th>
+                                <th style="width: 36px;"></th>
                                 <th>Tool Code</th>
                                 <th>Description</th>
                                 <th style="text-align:right">Ordered</th>
@@ -96,9 +144,21 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach (var li in context.Item.LineItems)
+                            @foreach (var li in release.LineItems)
                             {
-                                <tr>
+                                var liId = li.Id;
+                                var isExpanded = expandedLineItems.Contains(liId);
+                                <tr style="cursor: pointer;" @onclick="@(() => ToggleLineExpand(liId))">
+                                    <td @onclick:stopPropagation="true">
+                                        <MudCheckBox T="bool"
+                                                     Value="@selected.Contains(li)"
+                                                     ValueChanged="@((bool val) => ToggleLine(releaseId, li, val))"
+                                                     Dense="true" />
+                                    </td>
+                                    <td>
+                                        <MudIcon Icon="@(isExpanded ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)"
+                                                 Size="Size.Small" />
+                                    </td>
                                     <td>@li.Tool.ToolCode</td>
                                     <td>@li.Tool.Description</td>
                                     <td style="text-align:right">@li.QuantityOrdered</td>
@@ -116,6 +176,95 @@
                                         }
                                     </td>
                                 </tr>
+                                @if (isExpanded)
+                                {
+                                    var allocs = lineAllocations.GetValueOrDefault(liId) ?? new();
+                                    var ships = lineShipEvents.GetValueOrDefault((li.ReleaseId, li.ToolId)) ?? new();
+                                    <tr>
+                                        <td colspan="9" style="background-color: var(--mud-palette-background-grey); padding: 12px 24px;">
+                                            <MudStack Spacing="3">
+                                                @* Allocations *@
+                                                <div>
+                                                    <MudText Typo="Typo.subtitle2" Class="mb-1">Allocations</MudText>
+                                                    @if (allocs.Count == 0)
+                                                    {
+                                                        <MudText Typo="Typo.body2" Color="Color.Secondary">No allocations.</MudText>
+                                                    }
+                                                    else
+                                                    {
+                                                        <MudSimpleTable Dense="true" Bordered="true" Style="background: var(--mud-palette-surface);">
+                                                            <thead>
+                                                                <tr>
+                                                                    <th>Source</th>
+                                                                    <th>WO #</th>
+                                                                    <th style="text-align:right">Qty</th>
+                                                                    <th>Type</th>
+                                                                    <th>Date</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody>
+                                                                @foreach (var alloc in allocs)
+                                                                {
+                                                                    <tr>
+                                                                        <td>
+                                                                            <MudChip T="string" Size="Size.Small"
+                                                                                     Color="@(alloc.SourceType == "WIP" ? Color.Info : Color.Success)">
+                                                                                @alloc.SourceType
+                                                                            </MudChip>
+                                                                        </td>
+                                                                        <td>@alloc.WorkOrderNumber</td>
+                                                                        <td style="text-align:right">@alloc.Quantity</td>
+                                                                        <td>@(alloc.SourceType == "WIP" ? "Work Order" : "Inventory")</td>
+                                                                        <td>@alloc.AllocatedDate.ToString("yyyy-MM-dd")</td>
+                                                                    </tr>
+                                                                }
+                                                            </tbody>
+                                                        </MudSimpleTable>
+                                                    }
+                                                </div>
+                                                @* Shipments *@
+                                                <div>
+                                                    <MudText Typo="Typo.subtitle2" Class="mb-1">Shipments</MudText>
+                                                    @if (ships.Count == 0)
+                                                    {
+                                                        <MudText Typo="Typo.body2" Color="Color.Secondary">No shipments yet.</MudText>
+                                                    }
+                                                    else
+                                                    {
+                                                        <MudSimpleTable Dense="true" Bordered="true" Style="background: var(--mud-palette-surface);">
+                                                            <thead>
+                                                                <tr>
+                                                                    <th>From WO</th>
+                                                                    <th>Method</th>
+                                                                    <th style="text-align:right">Qty</th>
+                                                                    <th>Tracking #</th>
+                                                                    <th>Ship Date</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody>
+                                                                @foreach (var ship in ships)
+                                                                {
+                                                                    <tr>
+                                                                        <td>@ship.WorkOrderNumber</td>
+                                                                        <td>
+                                                                            <MudChip T="string" Size="Size.Small"
+                                                                                     Color="@(ship.Method == "MILK_RUN" ? Color.Primary : Color.Warning)">
+                                                                                @(ship.Method == "MILK_RUN" ? "Milk Run" : ship.Method == "UPS_NDA" ? "UPS NDA" : ship.Method)
+                                                                            </MudChip>
+                                                                        </td>
+                                                                        <td style="text-align:right">@ship.Quantity</td>
+                                                                        <td>@(ship.TrackingNumber ?? "—")</td>
+                                                                        <td>@ship.Timestamp.ToString("yyyy-MM-dd HH:mm")</td>
+                                                                    </tr>
+                                                                }
+                                                            </tbody>
+                                                        </MudSimpleTable>
+                                                    }
+                                                </div>
+                                            </MudStack>
+                                        </td>
+                                    </tr>
+                                }
                             }
                         </tbody>
                     </MudSimpleTable>
@@ -131,9 +280,18 @@
 @code {
     private List<Release> releases = new();
     private List<Release> filteredReleases = new();
+    private HashSet<Release> selectedReleases = new();
     private bool loading = true;
     private string searchString = "";
     private string statusFilter = "All";
+
+    // Track selected line items per release
+    private Dictionary<int, HashSet<ReleaseLineItem>> selectedLineItems = new();
+
+    // Track expanded line items and their detail data
+    private HashSet<int> expandedLineItems = new();
+    private Dictionary<int, List<Allocation>> lineAllocations = new();
+    private Dictionary<(int ReleaseId, int ToolId), List<WOFlowEvent>> lineShipEvents = new();
 
     protected override async Task OnInitializedAsync()
     {
@@ -149,12 +307,35 @@
                 .Include(r => r.PurchaseOrder)
                 .Include(r => r.LineItems)
                     .ThenInclude(li => li.Tool)
+                .Where(r => r.Status == "OPEN" || r.Status == "PARTIAL")
                 .OrderByDescending(r => r.ReleaseDate)
                 .ToListAsync();
 
             var allLineItems = releases.SelectMany(r => r.LineItems).ToList();
             await KanbanCalculator.HydrateReleaseLineItems(DbContext, allLineItems);
 
+            // Pre-load allocations per line item for detail view
+            var lineItemIds = allLineItems.Select(li => li.Id).ToList();
+            var allAllocations = await DbContext.Allocations
+                .Include(a => a.WorkOrder)
+                .Where(a => lineItemIds.Contains(a.ReleaseLineItemId))
+                .OrderBy(a => a.AllocatedDate)
+                .ToListAsync();
+            lineAllocations = allAllocations
+                .GroupBy(a => a.ReleaseLineItemId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            // Pre-load ship events per (ReleaseId, ToolId) for detail view
+            var releaseIds = releases.Select(r => r.Id).ToList();
+            var shipEvents = await DbContext.WOFlowEvents
+                .Where(e => e.EventType == "Ship" && e.ReleaseId != null && releaseIds.Contains(e.ReleaseId.Value))
+                .OrderByDescending(e => e.Timestamp)
+                .ToListAsync();
+            lineShipEvents = shipEvents
+                .GroupBy(e => (e.ReleaseId!.Value, e.ToolId))
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            expandedLineItems.Clear();
             FilterReleases();
         }
         catch (Exception ex)
@@ -188,14 +369,137 @@
         filteredReleases = result.ToList();
     }
 
-    private Color GetStatusColor(string status) => status switch
+    private bool IsUncovered(Release release)
     {
-        "OPEN" => Color.Info,
-        "PARTIAL" => Color.Warning,
-        "FULFILLED" => Color.Success,
-        "CANCELLED" => Color.Default,
-        _ => Color.Default
-    };
+        return release.LineItems.Any(li => li.QuantityShort > 0);
+    }
+
+    private void ToggleLineExpand(int lineItemId)
+    {
+        if (!expandedLineItems.Remove(lineItemId))
+            expandedLineItems.Add(lineItemId);
+    }
+
+    private void ToggleLine(int releaseId, ReleaseLineItem li, bool selected)
+    {
+        if (!selectedLineItems.ContainsKey(releaseId))
+            selectedLineItems[releaseId] = new HashSet<ReleaseLineItem>();
+
+        if (selected)
+            selectedLineItems[releaseId].Add(li);
+        else
+            selectedLineItems[releaseId].Remove(li);
+    }
+
+    private void ToggleAllLines(Release release, bool selectAll)
+    {
+        if (!selectedLineItems.ContainsKey(release.Id))
+            selectedLineItems[release.Id] = new HashSet<ReleaseLineItem>();
+
+        if (selectAll)
+            selectedLineItems[release.Id] = release.LineItems.ToHashSet();
+        else
+            selectedLineItems[release.Id].Clear();
+    }
+
+    private void CreateWorkOrderFromRelease(Release release, HashSet<ReleaseLineItem> selected)
+    {
+        var parameters = new Dictionary<string, object>
+        {
+            ["PreFillReleaseId"] = release.Id
+        };
+        TabManager.OpenTab($"WO from {release.ReleaseNumber}", Icons.Material.Filled.NoteAdd,
+            typeof(WorkOrderInput), parameters: parameters, singleton: false);
+    }
+
+    private async Task DeleteSelectedLines(Release release, HashSet<ReleaseLineItem> selected)
+    {
+        var count = selected.Count;
+        var confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            $"Delete {count} line item(s) from release {release.ReleaseNumber}? This will also remove their allocations and milk run items.",
+            yesText: "Delete", cancelText: "Cancel");
+
+        if (confirm != true) return;
+
+        try
+        {
+            foreach (var li in selected)
+            {
+                // Remove allocations for this line item
+                var allocations = await DbContext.Allocations
+                    .Where(a => a.ReleaseLineItemId == li.Id)
+                    .ToListAsync();
+                DbContext.Allocations.RemoveRange(allocations);
+
+                // Remove milk run items for this line item
+                var milkRunItems = await DbContext.MilkRunItems
+                    .Where(m => m.ReleaseLineItemId == li.Id)
+                    .ToListAsync();
+                DbContext.MilkRunItems.RemoveRange(milkRunItems);
+
+                DbContext.ReleaseLineItems.Remove(li);
+            }
+
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"Deleted {count} line item(s) from {release.ReleaseNumber}.", Severity.Success);
+            selectedLineItems[release.Id].Clear();
+            await LoadReleases();
+        }
+        catch (Exception ex)
+        {
+            var msg = ex.InnerException?.Message ?? ex.Message;
+            Snackbar.Add($"Error deleting line items: {msg}", Severity.Error);
+        }
+    }
+
+    private async Task BulkDeleteReleases()
+    {
+        var count = selectedReleases.Count;
+        var confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            $"Delete {count} release(s) and all their line items, allocations, and milk run items?",
+            yesText: "Delete", cancelText: "Cancel");
+
+        if (confirm != true) return;
+
+        try
+        {
+            foreach (var release in selectedReleases)
+            {
+                foreach (var li in release.LineItems)
+                {
+                    var allocations = await DbContext.Allocations
+                        .Where(a => a.ReleaseLineItemId == li.Id).ToListAsync();
+                    DbContext.Allocations.RemoveRange(allocations);
+
+                    var milkRunItems = await DbContext.MilkRunItems
+                        .Where(m => m.ReleaseLineItemId == li.Id).ToListAsync();
+                    DbContext.MilkRunItems.RemoveRange(milkRunItems);
+                }
+
+                var flowEvents = await DbContext.WOFlowEvents
+                    .Where(e => e.ReleaseId == release.Id).ToListAsync();
+                foreach (var fe in flowEvents)
+                {
+                    fe.ReleaseId = null;
+                    fe.ReleaseNumber = null;
+                }
+
+                DbContext.Releases.Remove(release);
+            }
+
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"Deleted {count} release(s).", Severity.Success);
+            selectedReleases.Clear();
+            await LoadReleases();
+        }
+        catch (Exception ex)
+        {
+            var msg = ex.InnerException?.Message ?? ex.Message;
+            Snackbar.Add($"Error deleting releases: {msg}", Severity.Error);
+        }
+    }
 
     private async Task OpenAddReleaseDialog()
     {
@@ -225,7 +529,15 @@
             {
                 DbContext.Releases.Add(newRelease);
                 await DbContext.SaveChangesAsync();
-                Snackbar.Add($"Release {newRelease.ReleaseNumber} added successfully!", Severity.Success);
+
+                // Auto-allocate existing WOs to this new release
+                await AutoAllocator.AllocateNewRelease(DbContext, newRelease);
+                await DbContext.SaveChangesAsync();
+
+                var allocCount = await DbContext.Allocations
+                    .CountAsync(a => a.ReleaseLineItem.ReleaseId == newRelease.Id);
+
+                Snackbar.Add($"Release {newRelease.ReleaseNumber} added! ({allocCount} allocation(s) auto-created)", Severity.Success);
                 await LoadReleases();
             }
             catch (Exception ex)

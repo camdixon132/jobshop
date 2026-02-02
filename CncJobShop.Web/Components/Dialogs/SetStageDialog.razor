@@ -1,0 +1,77 @@
+@using CncJobShop.Domain.Entities
+
+<MudDialog>
+    <DialogContent>
+        <MudText Typo="Typo.body2" Class="mb-4">Select a manufacturing stage for the selected work order(s).</MudText>
+
+        <MudRadioGroup T="string" @bind-Value="selectedStage">
+            @foreach (var stage in Stages)
+            {
+                <MudRadio T="string" Value="@stage" Color="Color.Primary" Dense="true">@stage</MudRadio>
+            }
+        </MudRadioGroup>
+
+        <MudTextField T="string"
+                      @bind-Value="notes"
+                      Label="Notes (optional)"
+                      Variant="Variant.Outlined"
+                      Lines="2"
+                      Class="mt-4" />
+
+        @if (!string.IsNullOrEmpty(validationMessage))
+        {
+            <MudAlert Severity="Severity.Warning" Class="mt-2">@validationMessage</MudAlert>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Submit">Set Stage</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter] public string? CurrentStage { get; set; }
+
+    public static readonly string[] Stages = new[]
+    {
+        "Material Needed",
+        "Material Ordered",
+        "Material Received",
+        "Soft Turning(In House)",
+        "Soft Turning(Blades)",
+        "Heat Treat",
+        "Hard Turning",
+        "Finishing",
+        "Done"
+    };
+
+    private string? selectedStage;
+    private string notes = "";
+    private string? validationMessage;
+
+    protected override void OnInitialized()
+    {
+        selectedStage = CurrentStage;
+    }
+
+    private void Cancel() => MudDialog.Cancel();
+
+    private void Submit()
+    {
+        if (string.IsNullOrEmpty(selectedStage))
+        {
+            validationMessage = "Please select a stage.";
+            return;
+        }
+
+        MudDialog.Close(DialogResult.Ok(new SetStageResult { Stage = selectedStage, Notes = notes }));
+    }
+
+    public class SetStageResult
+    {
+        public string Stage { get; set; } = "";
+        public string Notes { get; set; } = "";
+    }
+}

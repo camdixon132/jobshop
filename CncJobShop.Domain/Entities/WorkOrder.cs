@@ -156,6 +156,11 @@ namespace CncJobShop.Domain.Entities
         /// </summary>
         public virtual ICollection<MilkRunItem> MilkRunItems { get; set; } = new List<MilkRunItem>();
 
+        /// <summary>
+        /// Stage change audit log for this work order
+        /// </summary>
+        public virtual ICollection<WorkOrderStageLog> StageLogs { get; set; } = new List<WorkOrderStageLog>();
+
         // Derived/Calculated Properties
         // These are calculated by the Engine based on WOFlowEvents and Allocations
         // NOT stored in database - marked as NotMapped

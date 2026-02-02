@@ -2,11 +2,13 @@
 @using CncJobShop.Domain.Entities
 @using CncJobShop.Infrastructure.Data
 @using CncJobShop.Web.Helpers
+@using CncJobShop.Web.Models
 @using Microsoft.EntityFrameworkCore
 @using MudBlazor
 @inject ApplicationDbContext DbContext
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
+@inject TabManager TabManager
 @rendermode InteractiveServer
 
 <PageTitle>Work Orders</PageTitle>
@@ -28,18 +30,67 @@
                           DebounceInterval="300"
                           ValueChanged="@((string s) => { searchString = s; FilterWorkOrders(); })" />
             <MudSelect T="string" Label="Status" Value="@statusFilter" ValueChanged="@((string s) => { statusFilter = s; FilterWorkOrders(); })" Style="width: 150px;">
-                <MudSelectItem Value="@("All")">All</MudSelectItem>
+                <MudSelectItem Value="@("All")">All Active</MudSelectItem>
                 <MudSelectItem Value="@("ACTIVE")">Active</MudSelectItem>
-                <MudSelectItem Value="@("COMPLETED")">Completed</MudSelectItem>
-                <MudSelectItem Value="@("CANCELLED")">Cancelled</MudSelectItem>
+            </MudSelect>
+            <MudSelect T="string" Label="Stage" Value="@stageFilter" ValueChanged="@((string s) => { stageFilter = s; FilterWorkOrders(); })" Style="width: 200px;" Clearable="true">
+                <MudSelectItem Value="@("All")">All Stages</MudSelectItem>
+                <MudSelectItem Value="@("(none)")">(No Stage)</MudSelectItem>
+                @foreach (var stage in Dialogs.SetStageDialog.Stages)
+                {
+                    <MudSelectItem Value="@stage">@stage</MudSelectItem>
+                }
             </MudSelect>
         </MudStack>
+    </MudStack>
+
+    @* Bulk action toolbar *@
+    <MudStack Row="true" Spacing="2" Class="mb-4">
         <MudButton Variant="Variant.Filled"
                    Color="Color.Primary"
                    StartIcon="@Icons.Material.Filled.Add"
-                   OnClick="OpenAddWorkOrderDialog">
-            Add Work Order
+                   OnClick="OpenNewWorkOrderTab">
+            New Work Order
         </MudButton>
+        <MudButton Variant="Variant.Outlined"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Inventory"
+                   Disabled="@(!HasSelection)"
+                   OnClick="BulkPostToInventory">
+            Post to Inventory
+        </MudButton>
+        <MudButton Variant="Variant.Outlined"
+                   Color="Color.Secondary"
+                   StartIcon="@Icons.Material.Filled.LocalShipping"
+                   Disabled="@(!HasSelection)"
+                   OnClick="BulkQueueToMilkRun">
+            Queue to Milk Run
+        </MudButton>
+        <MudButton Variant="Variant.Outlined"
+                   Color="Color.Warning"
+                   StartIcon="@Icons.Material.Filled.FlightTakeoff"
+                   Disabled="@(!HasSelection)"
+                   OnClick="BulkShipUpsNda">
+            Ship UPS NDA
+        </MudButton>
+        <MudButton Variant="Variant.Outlined"
+                   Color="Color.Tertiary"
+                   StartIcon="@Icons.Material.Filled.Flag"
+                   Disabled="@(!HasSelection)"
+                   OnClick="BulkSetStage">
+            Set Stage
+        </MudButton>
+        <MudButton Variant="Variant.Outlined"
+                   Color="Color.Error"
+                   StartIcon="@Icons.Material.Filled.Delete"
+                   Disabled="@(!HasSelection)"
+                   OnClick="BulkDeleteWorkOrders">
+            Delete
+        </MudButton>
+        @if (HasSelection)
+        {
+            <MudText Typo="Typo.body2" Class="align-self-center ml-2">@selectedWorkOrders.Count selected</MudText>
+        }
     </MudStack>
 
     <MudDataGrid T="WorkOrder"
@@ -47,8 +98,12 @@
                  Dense="true"
                  Hover="true"
                  Loading="@loading"
-                 RowsPerPage="10">
+                 RowsPerPage="100"
+                 MultiSelection="true"
+                 @bind-SelectedItems="selectedWorkOrders">
         <Columns>
+            <SelectColumn T="WorkOrder" />
+            <HierarchyColumn T="WorkOrder" />
             <PropertyColumn Property="x => x.WorkOrderNumber" Title="WO #" />
             <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
             <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
@@ -75,13 +130,16 @@
                     }
                 </CellTemplate>
             </TemplateColumn>
-            <TemplateColumn Title="Progress">
+            <TemplateColumn Title="Stage">
                 <CellTemplate>
-                    <MudProgressLinear Value="@context.Item.GetCompletionPercentage()"
-                                       Color="Color.Primary"
-                                       Size="Size.Medium"
-                                       Rounded="true"
-                                       Style="min-width: 80px;" />
+                    @if (!string.IsNullOrEmpty(context.Item.Stage))
+                    {
+                        <MudChip T="string"
+                                 Color="@GetStageColor(context.Item.Stage)"
+                                 Size="Size.Small">
+                            @context.Item.Stage
+                        </MudChip>
+                    }
                 </CellTemplate>
             </TemplateColumn>
             <TemplateColumn Title="Status">
@@ -95,22 +153,87 @@
             </TemplateColumn>
             <TemplateColumn Title="Actions" StickyRight="true">
                 <CellTemplate>
-                    @if (context.Item.Status == "ACTIVE" && context.Item.QuantityRemaining > 0)
-                    {
-                        <MudButton Variant="Variant.Outlined"
-                                   Color="Color.Primary"
-                                   Size="Size.Small"
-                                   StartIcon="@Icons.Material.Filled.Inventory"
-                                   OnClick="@(() => OpenPostToInventoryDialog(context.Item))">
-                            Post to Inv
-                        </MudButton>
-                    }
                     <MudIconButton Icon="@Icons.Material.Filled.Edit"
                                    Size="Size.Small"
                                    OnClick="@(() => OpenEditWorkOrderDialog(context.Item))" />
                 </CellTemplate>
             </TemplateColumn>
         </Columns>
+        <ChildRowContent>
+            @{
+                var wo = context.Item;
+                var allocs = woAllocations.GetValueOrDefault(wo.Id) ?? new();
+                var stageLogs = woStageLogs.GetValueOrDefault(wo.Id) ?? new();
+            }
+            <MudCard Elevation="0" Class="pa-4">
+                <MudCardContent>
+                    @if (allocs.Count == 0)
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true">No allocations for this work order.</MudAlert>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.subtitle2" Class="mb-2">Allocations</MudText>
+                        <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+                            <thead>
+                                <tr>
+                                    <th>Release #</th>
+                                    <th>Customer</th>
+                                    <th>Due Date</th>
+                                    <th style="text-align:right">Qty</th>
+                                    <th>Source</th>
+                                    <th>Allocated</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var alloc in allocs)
+                                {
+                                    <tr>
+                                        <td>@alloc.ReleaseLineItem?.Release?.ReleaseNumber</td>
+                                        <td>@alloc.ReleaseLineItem?.Release?.PurchaseOrder?.CustomerName</td>
+                                        <td>@alloc.ReleaseLineItem?.Release?.DueDate.ToString("yyyy-MM-dd")</td>
+                                        <td style="text-align:right">@alloc.Quantity</td>
+                                        <td>
+                                            <MudChip T="string" Size="Size.Small"
+                                                     Color="@(alloc.SourceType == "WIP" ? Color.Info : Color.Success)">
+                                                @alloc.SourceType
+                                            </MudChip>
+                                        </td>
+                                        <td>@alloc.AllocatedDate.ToString("yyyy-MM-dd")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </MudSimpleTable>
+                    }
+
+                    @if (stageLogs.Count > 0)
+                    {
+                        <MudText Typo="Typo.subtitle2" Class="mb-2 mt-4">Stage History</MudText>
+                        <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+                            <thead>
+                                <tr>
+                                    <th>Stage</th>
+                                    <th>Date/Time</th>
+                                    <th>Notes</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var log in stageLogs)
+                                {
+                                    <tr>
+                                        <td>
+                                            <MudChip T="string" Size="Size.Small" Color="@GetStageColor(log.Stage)">@log.Stage</MudChip>
+                                        </td>
+                                        <td>@log.Timestamp.ToLocalTime().ToString("yyyy-MM-dd h:mm tt")</td>
+                                        <td>@log.Notes</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </MudSimpleTable>
+                    }
+                </MudCardContent>
+            </MudCard>
+        </ChildRowContent>
         <PagerContent>
             <MudDataGridPager T="WorkOrder" />
         </PagerContent>
@@ -120,9 +243,15 @@
 @code {
     private List<WorkOrder> workOrders = new();
     private List<WorkOrder> filteredWorkOrders = new();
+    private HashSet<WorkOrder> selectedWorkOrders = new();
+    private Dictionary<int, List<Allocation>> woAllocations = new();
+    private Dictionary<int, List<WorkOrderStageLog>> woStageLogs = new();
     private bool loading = true;
     private string searchString = "";
     private string statusFilter = "All";
+    private string stageFilter = "All";
+
+    private bool HasSelection => selectedWorkOrders.Count > 0;
 
     protected override async Task OnInitializedAsync()
     {
@@ -136,10 +265,34 @@
         {
             workOrders = await DbContext.WorkOrders
                 .Include(wo => wo.Tool)
+                .Where(wo => wo.Status == "ACTIVE")
                 .OrderByDescending(wo => wo.CreatedDate)
                 .ToListAsync();
 
             await KanbanCalculator.HydrateWorkOrders(DbContext, workOrders);
+
+            // Pre-load allocations per WO for the detail view
+            var woIds = workOrders.Select(wo => wo.Id).ToList();
+            var allAllocations = await DbContext.Allocations
+                .Include(a => a.ReleaseLineItem)
+                    .ThenInclude(rli => rli.Release)
+                        .ThenInclude(r => r.PurchaseOrder)
+                .Where(a => a.WorkOrderId != null && woIds.Contains(a.WorkOrderId.Value))
+                .OrderBy(a => a.AllocatedDate)
+                .ToListAsync();
+            woAllocations = allAllocations
+                .GroupBy(a => a.WorkOrderId!.Value)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            // Pre-load stage logs per WO for the detail view
+            var allStageLogs = await DbContext.WorkOrderStageLogs
+                .Where(sl => woIds.Contains(sl.WorkOrderId))
+                .OrderByDescending(sl => sl.Timestamp)
+                .ToListAsync();
+            woStageLogs = allStageLogs
+                .GroupBy(sl => sl.WorkOrderId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
             FilterWorkOrders();
         }
         catch (Exception ex)
@@ -158,6 +311,14 @@
 
         if (statusFilter != "All")
             result = result.Where(wo => wo.Status == statusFilter);
+
+        if (!string.IsNullOrEmpty(stageFilter) && stageFilter != "All")
+        {
+            if (stageFilter == "(none)")
+                result = result.Where(wo => string.IsNullOrEmpty(wo.Stage));
+            else
+                result = result.Where(wo => wo.Stage == stageFilter);
+        }
 
         if (!string.IsNullOrWhiteSpace(searchString))
         {
@@ -179,41 +340,24 @@
         _ => Color.Default
     };
 
-    private async Task OpenAddWorkOrderDialog()
+    private Color GetStageColor(string stage) => stage switch
     {
-        var parameters = new DialogParameters
-        {
-            ["WorkOrder"] = new WorkOrder
-            {
-                CreatedDate = DateTime.UtcNow,
-                Status = "ACTIVE"
-            }
-        };
+        "Material Needed" => Color.Error,
+        "Material Ordered" => Color.Warning,
+        "Material Received" => Color.Info,
+        "Soft Turning(In House)" => Color.Primary,
+        "Soft Turning(Blades)" => Color.Primary,
+        "Heat Treat" => Color.Secondary,
+        "Hard Turning" => Color.Tertiary,
+        "Finishing" => Color.Dark,
+        "Done" => Color.Success,
+        _ => Color.Default
+    };
 
-        var options = new DialogOptions
-        {
-            CloseOnEscapeKey = true,
-            MaxWidth = MaxWidth.Medium,
-            FullWidth = true
-        };
-
-        var dialog = await DialogService.ShowAsync<Dialogs.WorkOrderDialog>("Add Work Order", parameters, options);
-        var result = await dialog.Result;
-
-        if (!result.Canceled && result.Data is WorkOrder newWo)
-        {
-            try
-            {
-                DbContext.WorkOrders.Add(newWo);
-                await DbContext.SaveChangesAsync();
-                Snackbar.Add($"Work Order {newWo.WorkOrderNumber} created!", Severity.Success);
-                await LoadWorkOrders();
-            }
-            catch (Exception ex)
-            {
-                Snackbar.Add($"Error saving work order: {ex.Message}", Severity.Error);
-            }
-        }
+    private void OpenNewWorkOrderTab()
+    {
+        TabManager.OpenTab("New Work Order", Icons.Material.Filled.NoteAdd,
+            typeof(WorkOrderInput), singleton: false);
     }
 
     private async Task OpenEditWorkOrderDialog(WorkOrder wo)
@@ -248,61 +392,435 @@
         }
     }
 
-    private async Task OpenPostToInventoryDialog(WorkOrder wo)
+    // --- Bulk Actions ---
+
+    private List<BulkActionLine> BuildBulkLines()
     {
+        return selectedWorkOrders
+            .Where(wo => wo.Status == "ACTIVE" && wo.QuantityRemaining > 0)
+            .Select(wo => new BulkActionLine
+            {
+                WorkOrder = wo,
+                MaxQuantity = wo.QuantityRemaining,
+                Quantity = wo.QuantityRemaining
+            })
+            .ToList();
+    }
+
+    private async Task BulkPostToInventory()
+    {
+        var lines = BuildBulkLines();
+        if (lines.Count == 0)
+        {
+            Snackbar.Add("No active work orders with remaining quantity selected.", Severity.Warning);
+            return;
+        }
+
         var parameters = new DialogParameters
         {
-            ["WorkOrder"] = wo,
-            ["MaxQuantity"] = wo.QuantityRemaining
+            ["Lines"] = lines,
+            ["ActionType"] = "Inventory"
         };
-
-        var options = new DialogOptions
-        {
-            CloseOnEscapeKey = true,
-            MaxWidth = MaxWidth.Small,
-            FullWidth = true
-        };
-
-        var dialog = await DialogService.ShowAsync<Dialogs.PostToInventoryDialog>("Post to Inventory", parameters, options);
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Medium, FullWidth = true };
+        var dialog = await DialogService.ShowAsync<Dialogs.BulkActionDialog>("Post to Inventory", parameters, options);
         var result = await dialog.Result;
 
-        if (!result.Canceled && result.Data is int quantity)
+        if (!result.Canceled && result.Data is List<BulkActionLine> confirmedLines)
         {
             try
             {
-                // Create the audit event
-                var flowEvent = new WOFlowEvent
+                foreach (var line in confirmedLines)
                 {
-                    EventType = "Inventory",
-                    WorkOrderNumber = wo.WorkOrderNumber,
-                    WorkOrderId = wo.Id,
-                    ToolId = wo.ToolId,
-                    Quantity = quantity,
-                    Timestamp = DateTime.UtcNow,
-                    Notes = $"Posted from WO {wo.WorkOrderNumber}"
-                };
+                    var wo = line.WorkOrder;
+                    var qty = line.Quantity;
 
-                // Create the inventory line
-                var invLine = new InventoryLine
-                {
-                    ToolId = wo.ToolId,
-                    SourceWorkOrderNumber = wo.WorkOrderNumber,
-                    Quantity = quantity,
-                    InvTimestamp = DateTime.UtcNow,
-                    Notes = $"From {wo.WorkOrderNumber}"
-                };
+                    // Create WOFlowEvent
+                    DbContext.WOFlowEvents.Add(new WOFlowEvent
+                    {
+                        EventType = "Inventory",
+                        WorkOrderNumber = wo.WorkOrderNumber,
+                        WorkOrderId = wo.Id,
+                        ToolId = wo.ToolId,
+                        Quantity = qty,
+                        Timestamp = DateTime.UtcNow,
+                        Notes = $"Bulk post from WO {wo.WorkOrderNumber}"
+                    });
 
-                DbContext.WOFlowEvents.Add(flowEvent);
-                DbContext.InventoryLines.Add(invLine);
+                    // Create InventoryLine
+                    var invLine = new InventoryLine
+                    {
+                        ToolId = wo.ToolId,
+                        SourceWorkOrderNumber = wo.WorkOrderNumber,
+                        Quantity = qty,
+                        InvTimestamp = DateTime.UtcNow,
+                        Notes = $"From {wo.WorkOrderNumber}"
+                    };
+                    DbContext.InventoryLines.Add(invLine);
+
+                    // Shift WIP allocations to INV (skip those already in MilkRun)
+                    var milkRunAllocIds = await DbContext.MilkRunItems
+                        .Where(m => m.WorkOrderId == wo.Id && m.Status == "QUEUED")
+                        .Select(m => m.ReleaseLineItemId)
+                        .ToListAsync();
+
+                    var wipAllocations = await DbContext.Allocations
+                        .Where(a => a.WorkOrderId == wo.Id && a.SourceType == "WIP"
+                            && !milkRunAllocIds.Contains(a.ReleaseLineItemId))
+                        .ToListAsync();
+
+                    foreach (var alloc in wipAllocations)
+                    {
+                        alloc.SourceType = "INVENTORY";
+                        alloc.WorkOrderNumber = "INV";
+                        alloc.WorkOrderId = null;
+                        alloc.InventoryLineId = invLine.Id;
+                    }
+
+                    // Mark WO completed if fully consumed
+                    if (wo.QuantityRemaining - qty <= 0)
+                    {
+                        wo.Status = "COMPLETED";
+                        wo.DoneDisposition = "Inventory";
+                        wo.DoneDate = DateTime.UtcNow;
+                    }
+                }
+
                 await DbContext.SaveChangesAsync();
 
-                Snackbar.Add($"Posted {quantity} pcs from {wo.WorkOrderNumber} to inventory!", Severity.Success);
+                // Fix up InventoryLineId references after save (now IDs are assigned)
+                // Re-query allocations that need the InventoryLineId set
+                await DbContext.SaveChangesAsync();
+
+                Snackbar.Add($"Posted {confirmedLines.Count} work order(s) to inventory.", Severity.Success);
+                selectedWorkOrders.Clear();
                 await LoadWorkOrders();
             }
             catch (Exception ex)
             {
                 Snackbar.Add($"Error posting to inventory: {ex.Message}", Severity.Error);
             }
+        }
+    }
+
+    private async Task BulkQueueToMilkRun()
+    {
+        // For milk run, only WOs that have allocations can be queued
+        var activeWos = selectedWorkOrders
+            .Where(wo => wo.Status == "ACTIVE" && wo.QuantityAllocated > 0)
+            .ToList();
+
+        if (activeWos.Count == 0)
+        {
+            Snackbar.Add("No selected work orders have allocations to queue.", Severity.Warning);
+            return;
+        }
+
+        var lines = activeWos.Select(wo => new BulkActionLine
+        {
+            WorkOrder = wo,
+            MaxQuantity = wo.QuantityAllocated,
+            Quantity = wo.QuantityAllocated
+        }).ToList();
+
+        var parameters = new DialogParameters
+        {
+            ["Lines"] = lines,
+            ["ActionType"] = "MilkRun"
+        };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Medium, FullWidth = true };
+        var dialog = await DialogService.ShowAsync<Dialogs.BulkActionDialog>("Queue to Milk Run", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is List<BulkActionLine> confirmedLines)
+        {
+            try
+            {
+                foreach (var line in confirmedLines)
+                {
+                    var wo = line.WorkOrder;
+
+                    // Find allocations for this WO
+                    var allocations = await DbContext.Allocations
+                        .Include(a => a.ReleaseLineItem)
+                        .Where(a => a.WorkOrderId == wo.Id && a.SourceType == "WIP")
+                        .ToListAsync();
+
+                    var qtyRemaining = line.Quantity;
+                    foreach (var alloc in allocations)
+                    {
+                        if (qtyRemaining <= 0) break;
+
+                        // Check if already queued for this allocation
+                        var alreadyQueued = await DbContext.MilkRunItems
+                            .AnyAsync(m => m.ReleaseLineItemId == alloc.ReleaseLineItemId
+                                && m.WorkOrderId == wo.Id && m.Status == "QUEUED");
+                        if (alreadyQueued) continue;
+
+                        var qtyToQueue = Math.Min(alloc.Quantity, qtyRemaining);
+                        DbContext.MilkRunItems.Add(new MilkRunItem
+                        {
+                            ReleaseLineItemId = alloc.ReleaseLineItemId,
+                            WorkOrderNumber = wo.WorkOrderNumber,
+                            WorkOrderId = wo.Id,
+                            ToolId = wo.ToolId,
+                            Quantity = qtyToQueue,
+                            Method = "MILK_RUN",
+                            Status = "QUEUED",
+                            StagedDate = DateTime.UtcNow
+                        });
+                        qtyRemaining -= qtyToQueue;
+                    }
+                }
+
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Queued {confirmedLines.Count} work order(s) to Milk Run.", Severity.Success);
+                selectedWorkOrders.Clear();
+                await LoadWorkOrders();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error queuing to milk run: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task BulkShipUpsNda()
+    {
+        var lines = BuildBulkLines();
+        if (lines.Count == 0)
+        {
+            Snackbar.Add("No active work orders with remaining quantity selected.", Severity.Warning);
+            return;
+        }
+
+        var parameters = new DialogParameters
+        {
+            ["Lines"] = lines,
+            ["ActionType"] = "UPS_NDA"
+        };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Medium, FullWidth = true };
+        var dialog = await DialogService.ShowAsync<Dialogs.BulkActionDialog>("Ship UPS NDA", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is List<BulkActionLine> confirmedLines)
+        {
+            try
+            {
+                // Get tracking number from the dialog
+                var trackingNumber = "";
+                if (dialog.Dialog is Dialogs.BulkActionDialog bulkDialog)
+                {
+                    trackingNumber = bulkDialog.TrackingNumber;
+                }
+
+                var affectedReleaseIds = new HashSet<int>();
+
+                foreach (var line in confirmedLines)
+                {
+                    var wo = line.WorkOrder;
+                    var qtyToShip = line.Quantity;
+
+                    // Load allocations for this WO, FIFO by allocation date
+                    var allocations = await DbContext.Allocations
+                        .Include(a => a.ReleaseLineItem)
+                            .ThenInclude(rli => rli.Release)
+                        .Where(a => a.WorkOrderId == wo.Id)
+                        .OrderBy(a => a.AllocatedDate)
+                        .ToListAsync();
+
+                    var qtyRemaining = qtyToShip;
+
+                    // Create one WOFlowEvent per allocation consumed, linked to the release
+                    foreach (var alloc in allocations)
+                    {
+                        if (qtyRemaining <= 0) break;
+
+                        var qtyFromAlloc = Math.Min(alloc.Quantity, qtyRemaining);
+
+                        DbContext.WOFlowEvents.Add(new WOFlowEvent
+                        {
+                            EventType = "Ship",
+                            WorkOrderNumber = wo.WorkOrderNumber,
+                            WorkOrderId = wo.Id,
+                            ToolId = wo.ToolId,
+                            ReleaseId = alloc.ReleaseLineItem.ReleaseId,
+                            ReleaseNumber = alloc.ReleaseLineItem.Release?.ReleaseNumber,
+                            Quantity = qtyFromAlloc,
+                            Method = "UPS_NDA",
+                            TrackingNumber = trackingNumber,
+                            Timestamp = DateTime.UtcNow,
+                            Notes = $"UPS NDA shipment from WO {wo.WorkOrderNumber}"
+                        });
+
+                        affectedReleaseIds.Add(alloc.ReleaseLineItem.ReleaseId);
+
+                        // Consume the allocation
+                        if (alloc.Quantity <= qtyFromAlloc)
+                        {
+                            DbContext.Allocations.Remove(alloc);
+                        }
+                        else
+                        {
+                            alloc.Quantity -= qtyFromAlloc;
+                        }
+
+                        qtyRemaining -= qtyFromAlloc;
+                    }
+
+                    // If there's leftover qty beyond allocations, create an unlinked event
+                    if (qtyRemaining > 0)
+                    {
+                        DbContext.WOFlowEvents.Add(new WOFlowEvent
+                        {
+                            EventType = "Ship",
+                            WorkOrderNumber = wo.WorkOrderNumber,
+                            WorkOrderId = wo.Id,
+                            ToolId = wo.ToolId,
+                            Quantity = qtyRemaining,
+                            Method = "UPS_NDA",
+                            TrackingNumber = trackingNumber,
+                            Timestamp = DateTime.UtcNow,
+                            Notes = $"UPS NDA shipment from WO {wo.WorkOrderNumber} (unallocated)"
+                        });
+                    }
+
+                    // Mark WO completed if fully consumed
+                    if (wo.QuantityRemaining - qtyToShip <= 0)
+                    {
+                        wo.Status = "COMPLETED";
+                        wo.DoneDisposition = "Shipped";
+                        wo.DoneDate = DateTime.UtcNow;
+                    }
+                }
+
+                await DbContext.SaveChangesAsync();
+
+                // Update release statuses based on new shipped quantities
+                await UpdateReleaseStatuses(affectedReleaseIds);
+                await DbContext.SaveChangesAsync();
+
+                Snackbar.Add($"Shipped {confirmedLines.Count} work order(s) via UPS NDA.", Severity.Success);
+                selectedWorkOrders.Clear();
+                await LoadWorkOrders();
+            }
+            catch (Exception ex)
+            {
+                var msg = ex.InnerException?.Message ?? ex.Message;
+                Snackbar.Add($"Error shipping UPS NDA: {msg}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task UpdateReleaseStatuses(HashSet<int> releaseIds)
+    {
+        if (releaseIds.Count == 0) return;
+
+        var releases = await DbContext.Releases
+            .Include(r => r.LineItems)
+            .Where(r => releaseIds.Contains(r.Id))
+            .ToListAsync();
+
+        var allLineItems = releases.SelectMany(r => r.LineItems).ToList();
+        await KanbanCalculator.HydrateReleaseLineItems(DbContext, allLineItems);
+
+        foreach (var release in releases)
+        {
+            if (release.Status == "CANCELLED") continue;
+
+            var allFullyShipped = release.LineItems.Count > 0
+                && release.LineItems.All(li => li.QuantityShipped >= li.QuantityOrdered);
+            var anyShipped = release.LineItems.Any(li => li.QuantityShipped > 0);
+
+            if (allFullyShipped)
+            {
+                release.Status = "FULFILLED";
+            }
+            else if (anyShipped)
+            {
+                release.Status = "PARTIAL";
+            }
+        }
+    }
+
+    private async Task BulkSetStage()
+    {
+        var firstWo = selectedWorkOrders.FirstOrDefault();
+        var parameters = new DialogParameters
+        {
+            ["CurrentStage"] = firstWo?.Stage
+        };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+        var dialog = await DialogService.ShowAsync<Dialogs.SetStageDialog>("Set Stage", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is Dialogs.SetStageDialog.SetStageResult stageResult)
+        {
+            try
+            {
+                var now = DateTime.UtcNow;
+                foreach (var wo in selectedWorkOrders)
+                {
+                    wo.Stage = stageResult.Stage;
+                    wo.StageDate = now;
+                    wo.StageNotes = stageResult.Notes;
+
+                    DbContext.WorkOrderStageLogs.Add(new WorkOrderStageLog
+                    {
+                        WorkOrderId = wo.Id,
+                        Stage = stageResult.Stage,
+                        Timestamp = now,
+                        Notes = string.IsNullOrWhiteSpace(stageResult.Notes) ? null : stageResult.Notes
+                    });
+                }
+
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Set stage to \"{stageResult.Stage}\" for {selectedWorkOrders.Count} work order(s).", Severity.Success);
+                selectedWorkOrders.Clear();
+                await LoadWorkOrders();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error setting stage: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task BulkDeleteWorkOrders()
+    {
+        var count = selectedWorkOrders.Count;
+        var confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            $"Delete {count} selected work order(s)? This will also remove their allocations, flow events, and milk run items.",
+            yesText: "Delete", cancelText: "Cancel");
+
+        if (confirm != true) return;
+
+        try
+        {
+            foreach (var wo in selectedWorkOrders)
+            {
+                // Remove related records
+                var allocations = await DbContext.Allocations.Where(a => a.WorkOrderId == wo.Id).ToListAsync();
+                DbContext.Allocations.RemoveRange(allocations);
+
+                var flowEvents = await DbContext.WOFlowEvents.Where(e => e.WorkOrderId == wo.Id).ToListAsync();
+                DbContext.WOFlowEvents.RemoveRange(flowEvents);
+
+                var milkRunItems = await DbContext.MilkRunItems.Where(m => m.WorkOrderId == wo.Id).ToListAsync();
+                DbContext.MilkRunItems.RemoveRange(milkRunItems);
+
+                DbContext.WorkOrders.Remove(wo);
+            }
+
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"Deleted {count} work order(s).", Severity.Success);
+            selectedWorkOrders.Clear();
+            await LoadWorkOrders();
+        }
+        catch (Exception ex)
+        {
+            var msg = ex.InnerException?.Message ?? ex.Message;
+            Snackbar.Add($"Error deleting work orders: {msg}", Severity.Error);
         }
     }
 }

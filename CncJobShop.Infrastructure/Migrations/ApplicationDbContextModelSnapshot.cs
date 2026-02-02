@@ -504,6 +504,35 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.ToTable("WorkOrders");
                 });
 
+            modelBuilder.Entity("CncJobShop.Domain.Entities.WorkOrderStageLog", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime>("Timestamp")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("WorkOrderId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkOrderId");
+
+                    b.ToTable("WorkOrderStageLogs");
+                });
+
             modelBuilder.Entity("CncJobShop.Domain.Entities.Allocation", b =>
                 {
                     b.HasOne("CncJobShop.Domain.Entities.InventoryLine", "InventoryLine")
@@ -640,6 +669,17 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.Navigation("Tool");
                 });
 
+            modelBuilder.Entity("CncJobShop.Domain.Entities.WorkOrderStageLog", b =>
+                {
+                    b.HasOne("CncJobShop.Domain.Entities.WorkOrder", "WorkOrder")
+                        .WithMany("StageLogs")
+                        .HasForeignKey("WorkOrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("WorkOrder");
+                });
+
             modelBuilder.Entity("CncJobShop.Domain.Entities.InventoryLine", b =>
                 {
                     b.Navigation("Allocations");
@@ -678,6 +718,8 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.Navigation("Allocations");
 
                     b.Navigation("MilkRunItems");
+
+                    b.Navigation("StageLogs");
 
                     b.Navigation("WOFlowEvents");
                 });

@@ -1,4 +1,4 @@
-﻿@using MudBlazor
+@using MudBlazor
 @using CncJobShop.Domain.Entities
 @inject ISnackbar Snackbar
 
@@ -30,6 +30,12 @@
 
                 <MudItem xs="12" sm="6">
                     <MudTextField @bind-Value="Tool.JobNumber"
+                                  Label="GKN Job Number"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="Tool.QbJobNumber"
                                   Label="QuickBooks Job Number"
                                   Variant="Variant.Outlined" />
                 </MudItem>
@@ -95,16 +101,12 @@
     private MudForm form = null!;
     private bool success;
 
-    /// <summary>
-    /// Validate and save the tool
-    /// </summary>
     private async Task Submit()
     {
         await form.Validate();
 
         if (form.IsValid)
         {
-            // Validate Min/Max logic
             if (!ValidateMinMaxPolicy())
             {
                 return;
@@ -114,22 +116,15 @@
         }
     }
 
-    /// <summary>
-    /// Cancel the dialog
-    /// </summary>
     private void Cancel()
     {
         MudDialog.Cancel();
     }
 
-    /// <summary>
-    /// Validate Min/Max policy makes sense
-    /// </summary>
     private bool ValidateMinMaxPolicy()
     {
         var minPolicy = Tool.MinStockPolicy?.Trim().ToUpper();
 
-        // If Min is "ORDER", Max must be > 0
         if (minPolicy == "ORDER")
         {
             if (Tool.MaxStock <= 0)
@@ -140,7 +135,6 @@
             return true;
         }
 
-        // If Min is a number, it must be valid
         if (int.TryParse(minPolicy, out int minValue))
         {
             if (minValue < 0)
@@ -158,7 +152,6 @@
             return true;
         }
 
-        // Invalid format
         Snackbar.Add("Min Stock Policy must be a number or 'ORDER'", Severity.Error);
         return false;
     }

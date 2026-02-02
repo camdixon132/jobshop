@@ -12,7 +12,8 @@
                 <MudItem xs="12" sm="6">
                     <MudSelect T="int"
                                Label="Purchase Order"
-                               @bind-Value="Release.PurchaseOrderId"
+                               Value="Release.PurchaseOrderId"
+                               ValueChanged="OnPurchaseOrderChanged"
                                Required="true"
                                RequiredError="Purchase Order is required"
                                Variant="Variant.Outlined"
@@ -29,13 +30,14 @@
                                   Label="Release Number"
                                   Required="true"
                                   RequiredError="Release number is required"
-                                  Placeholder="e.g. R-2024-0032"
+                                  Placeholder="e.g. R-22874-251202"
                                   Variant="Variant.Outlined"
                                   Disabled="@IsEdit" />
                 </MudItem>
 
                 <MudItem xs="12" sm="6">
-                    <MudDatePicker @bind-Date="releaseDate"
+                    <MudDatePicker Date="releaseDate"
+                                   DateChanged="OnReleaseDateChanged"
                                    Label="Release Date"
                                    Required="true"
                                    Variant="Variant.Outlined" />
@@ -182,6 +184,31 @@
         if (!IsEdit)
         {
             lineItems = new List<ReleaseLineItem>();
+        }
+    }
+
+    private void OnPurchaseOrderChanged(int poId)
+    {
+        Release.PurchaseOrderId = poId;
+        UpdateReleaseNumber();
+    }
+
+    private void OnReleaseDateChanged(DateTime? date)
+    {
+        releaseDate = date;
+        UpdateReleaseNumber();
+    }
+
+    private void UpdateReleaseNumber()
+    {
+        if (IsEdit) return;
+
+        var po = purchaseOrders.FirstOrDefault(p => p.Id == Release.PurchaseOrderId);
+        if (po != null && releaseDate.HasValue)
+        {
+            var poNum = po.PoNumber;
+            var datePart = releaseDate.Value.ToString("yyMMdd");
+            Release.ReleaseNumber = $"R-{poNum}-{datePart}";
         }
     }
 
