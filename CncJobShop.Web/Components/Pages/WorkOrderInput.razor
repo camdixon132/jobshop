@@ -14,10 +14,11 @@
     <MudText Typo="Typo.h6" Class="mb-3">Header</MudText>
     <MudGrid>
         <MudItem xs="12" sm="4">
-            <MudTextField T="string" @bind-Value="qbJobNumber" Label="QB Job #" Variant="Variant.Outlined" />
+            <MudTextField T="string" @bind-Value="qbJobNumber" Label="QB Job #" Variant="Variant.Outlined"
+                          Required="@IsNonKanban" RequiredError="QB Job # is required for Spot Buy / Prototype" />
         </MudItem>
         <MudItem xs="12" sm="4">
-            <MudSelect T="string" @bind-Value="orderType" Label="Order Type" Variant="Variant.Outlined">
+            <MudSelect T="string" Value="@orderType" ValueChanged="OnOrderTypeChanged" Label="Order Type" Variant="Variant.Outlined">
                 <MudSelectItem Value="@("Kanban")">Kanban</MudSelectItem>
                 <MudSelectItem Value="@("Spot Buy")">Spot Buy</MudSelectItem>
                 <MudSelectItem Value="@("Prototype")">Prototype</MudSelectItem>
@@ -26,24 +27,30 @@
         <MudItem xs="12" sm="4">
             <MudDatePicker @bind-Date="woDate" Label="WO Date" Variant="Variant.Outlined" />
         </MudItem>
-        <MudItem xs="12" sm="4">
-            <MudTextField T="string" @bind-Value="woParent" Label="WO Parent (e.g. W123)" Variant="Variant.Outlined" />
-        </MudItem>
+        @if (!IsNonKanban)
+        {
+            <MudItem xs="12" sm="4">
+                <MudTextField T="string" @bind-Value="woParent" Label="WO Parent (e.g. W123)" Variant="Variant.Outlined" />
+            </MudItem>
+        }
         <MudItem xs="12" sm="4">
             <MudNumericField T="int" @bind-Value="termsWeeks" Label="Terms (weeks)" Variant="Variant.Outlined" Min="1" />
         </MudItem>
-        <MudItem xs="12" sm="4">
-            <MudSelect T="int?" @bind-Value="selectedReleaseId" Label="Release ID (optional)" Variant="Variant.Outlined"
-                       Clearable="true">
-                @foreach (var r in availableReleases)
-                {
-                    <MudSelectItem T="int?" Value="@((int?)r.Id)">@r.ReleaseNumber (@r.Status)</MudSelectItem>
-                }
-            </MudSelect>
-        </MudItem>
+        @if (!IsNonKanban)
+        {
+            <MudItem xs="12" sm="4">
+                <MudSelect T="int?" @bind-Value="selectedReleaseId" Label="Release ID (optional)" Variant="Variant.Outlined"
+                           Clearable="true">
+                    @foreach (var r in availableReleases)
+                    {
+                        <MudSelectItem T="int?" Value="@((int?)r.Id)">@r.ReleaseNumber (@r.Status)</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+        }
     </MudGrid>
 
-    @if (selectedReleaseId.HasValue)
+    @if (!IsNonKanban && selectedReleaseId.HasValue)
     {
         <MudStack Row="true" Spacing="2" Class="mt-2">
             <MudButton Variant="Variant.Outlined" Color="Color.Info" OnClick="AutoFillFromRelease"
@@ -65,7 +72,7 @@
 
     @if (toolLines.Count == 0)
     {
-        <MudAlert Severity="Severity.Info">No tool lines added yet. Click "Add Line" or select a release and auto-fill.</MudAlert>
+        <MudAlert Severity="Severity.Info">No tool lines added yet. Click "Add Line" @(!IsNonKanban ? "or select a release and auto-fill." : ".")</MudAlert>
     }
     else
     {
@@ -73,15 +80,18 @@
             <thead>
                 <tr>
                     <th style="width: 40px;">#</th>
-                    <th style="min-width: 200px;">Tool</th>
+                    <th style="min-width: 200px;">@(IsNonKanban ? "Part Number" : "Tool")</th>
                     <th style="width: 100px; text-align:right;">WO Qty</th>
                     <th style="width: 160px;">Due Date</th>
                     <th style="width: 120px;">Alt #</th>
-                    <th style="width: 60px; text-align:right;">Min</th>
-                    <th style="width: 60px; text-align:right;">Max</th>
-                    <th style="width: 80px; text-align:right;">In Process</th>
-                    <th style="width: 80px; text-align:right;">Released</th>
-                    <th style="width: 80px; text-align:right;">Inventory</th>
+                    @if (!IsNonKanban)
+                    {
+                        <th style="width: 60px; text-align:right;">Min</th>
+                        <th style="width: 60px; text-align:right;">Max</th>
+                        <th style="width: 80px; text-align:right;">In Process</th>
+                        <th style="width: 80px; text-align:right;">Released</th>
+                        <th style="width: 80px; text-align:right;">Inventory</th>
+                    }
                     <th style="width: 50px;"></th>
                 </tr>
             </thead>
@@ -93,16 +103,32 @@
                     <tr>
                         <td>@(idx + 1)</td>
                         <td>
-                            <MudAutocomplete T="Tool"
-                                             Value="@line.SelectedTool"
-                                             SearchFunc="@SearchTools"
-                                             ToStringFunc="@(t => t == null ? "" : $"{t.ToolCode} - {t.Description}")"
-                                             ValueChanged="@((Tool t) => OnToolSelected(idx, t))"
-                                             Variant="Variant.Outlined"
-                                             Margin="Margin.Dense"
-                                             Dense="true"
-                                             Clearable="true"
-                                             ResetValueOnEmptyText="true" />
+                            @if (IsNonKanban)
+                            {
+                                <MudAutocomplete T="MasterTool"
+                                                 Value="@line.SelectedMasterTool"
+                                                 SearchFunc="@SearchMasterTools"
+                                                 ToStringFunc="@(mt => mt == null ? "" : $"{mt.PartNumber} - {mt.DieType}")"
+                                                 ValueChanged="@((MasterTool mt) => OnMasterToolSelected(idx, mt))"
+                                                 Variant="Variant.Outlined"
+                                                 Margin="Margin.Dense"
+                                                 Dense="true"
+                                                 Clearable="true"
+                                                 ResetValueOnEmptyText="true" />
+                            }
+                            else
+                            {
+                                <MudAutocomplete T="Tool"
+                                                 Value="@line.SelectedTool"
+                                                 SearchFunc="@SearchTools"
+                                                 ToStringFunc="@(t => t == null ? "" : $"{t.ToolCode} - {t.Description}")"
+                                                 ValueChanged="@((Tool t) => OnToolSelected(idx, t))"
+                                                 Variant="Variant.Outlined"
+                                                 Margin="Margin.Dense"
+                                                 Dense="true"
+                                                 Clearable="true"
+                                                 ResetValueOnEmptyText="true" />
+                            }
                         </td>
                         <td>
                             <MudNumericField T="int" @bind-Value="line.Quantity" Variant="Variant.Outlined"
@@ -116,11 +142,14 @@
                             <MudTextField T="string" @bind-Value="line.AltNumber" Variant="Variant.Outlined"
                                           Margin="Margin.Dense" />
                         </td>
-                        <td style="text-align:right; vertical-align: middle;">@line.MinStock</td>
-                        <td style="text-align:right; vertical-align: middle;">@line.MaxStock</td>
-                        <td style="text-align:right; vertical-align: middle;">@line.InProcess</td>
-                        <td style="text-align:right; vertical-align: middle;">@line.ReleasedQty</td>
-                        <td style="text-align:right; vertical-align: middle;">@line.InventoryQty</td>
+                        @if (!IsNonKanban)
+                        {
+                            <td style="text-align:right; vertical-align: middle;">@line.MinStock</td>
+                            <td style="text-align:right; vertical-align: middle;">@line.MaxStock</td>
+                            <td style="text-align:right; vertical-align: middle;">@line.InProcess</td>
+                            <td style="text-align:right; vertical-align: middle;">@line.ReleasedQty</td>
+                            <td style="text-align:right; vertical-align: middle;">@line.InventoryQty</td>
+                        }
                         <td>
                             <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" Size="Size.Small"
                                            OnClick="@(() => RemoveLine(idx))" />
@@ -157,9 +186,12 @@
     private int? selectedReleaseId;
     private bool posting = false;
 
+    private bool IsNonKanban => orderType == "Spot Buy" || orderType == "Prototype";
+
     // Reference data
     private List<Release> availableReleases = new();
     private List<Tool> allTools = new();
+    private List<MasterTool> allMasterTools = new();
     private Dictionary<int, int> toolInProcessQty = new();
     private Dictionary<int, int> toolInventoryQty = new();
     private Dictionary<int, int> toolReleasedQty = new();
@@ -191,6 +223,11 @@
         allTools = await DbContext.Tools
             .Where(t => t.IsActive)
             .OrderBy(t => t.ToolCode)
+            .ToListAsync();
+
+        allMasterTools = await DbContext.MasterTools
+            .Where(mt => mt.IsActive)
+            .OrderBy(mt => mt.PartNumber)
             .ToListAsync();
 
         // Pre-load WIP (in process) quantities per tool
@@ -246,6 +283,14 @@
         }
 
         woParent = $"W{(maxNum + 1).ToString("D3")}";
+    }
+
+    private void OnOrderTypeChanged(string newType)
+    {
+        orderType = newType;
+        // Clear tool lines when switching types since the autocomplete type changes
+        toolLines.Clear();
+        selectedReleaseId = null;
     }
 
     private async Task AutoFillFromRelease()
@@ -319,6 +364,8 @@
             toolLines.RemoveAt(index);
     }
 
+    // --- Kanban: search Tools ---
+
     private Task<IEnumerable<Tool>> SearchTools(string value, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(value))
@@ -359,13 +406,79 @@
         }
     }
 
+    // --- Non-Kanban: search MasterTools ---
+
+    private Task<IEnumerable<MasterTool>> SearchMasterTools(string value, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return Task.FromResult(allMasterTools.AsEnumerable());
+
+        var lower = value.ToLower();
+        var results = allMasterTools.Where(mt =>
+            (mt.PartNumber?.ToLower().Contains(lower) ?? false) ||
+            (mt.DieType?.ToLower().Contains(lower) ?? false));
+
+        return Task.FromResult(results);
+    }
+
+    private async Task OnMasterToolSelected(int lineIndex, MasterTool? mt)
+    {
+        if (lineIndex < 0 || lineIndex >= toolLines.Count) return;
+        var line = toolLines[lineIndex];
+        line.SelectedMasterTool = mt;
+
+        if (mt != null)
+        {
+            // Find or create a matching Tool record
+            var tool = allTools.FirstOrDefault(t =>
+                t.ToolCode.Trim().StartsWith(mt.PartNumber.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            if (tool == null)
+            {
+                // Auto-create Tool from MasterTool
+                tool = new Tool
+                {
+                    ToolCode = mt.PartNumber,
+                    Description = mt.DieType ?? mt.PartNumber,
+                    MinStockPolicy = "ORDER",
+                    IsActive = true,
+                    CreatedDate = DateTime.UtcNow
+                };
+                DbContext.Tools.Add(tool);
+                await DbContext.SaveChangesAsync();
+                allTools.Add(tool);
+            }
+
+            line.ToolId = tool.Id;
+            line.AltNumber = "";
+        }
+        else
+        {
+            line.ToolId = null;
+            line.AltNumber = "";
+        }
+    }
+
+    // --- Post Work Orders ---
+
     private async Task PostWorkOrders()
     {
         // Validation
-        if (string.IsNullOrWhiteSpace(woParent))
+        if (IsNonKanban)
         {
-            Snackbar.Add("WO Parent is required.", Severity.Warning);
-            return;
+            if (string.IsNullOrWhiteSpace(qbJobNumber))
+            {
+                Snackbar.Add("QB Job # is required for Spot Buy / Prototype work orders.", Severity.Warning);
+                return;
+            }
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(woParent))
+            {
+                Snackbar.Add("WO Parent is required.", Severity.Warning);
+                return;
+            }
         }
 
         var invalidLines = toolLines.Where(l => !l.ToolId.HasValue || l.Quantity <= 0).ToList();
@@ -378,11 +491,14 @@
         posting = true;
         try
         {
+            // For non-Kanban, the WoParent is the QB Job Number
+            var effectiveParent = IsNonKanban ? qbJobNumber : woParent;
+
             for (int i = 0; i < toolLines.Count; i++)
             {
                 var line = toolLines[i];
                 var lineNum = i + 1;
-                var woNumber = $"{woParent}-{lineNum}";
+                var woNumber = $"{effectiveParent}-{lineNum}";
 
                 var wo = new WorkOrder
                 {
@@ -392,7 +508,7 @@
                     CreatedDate = ToUtc(woDate) ?? DateTime.UtcNow,
                     CreatedTimestamp = DateTime.UtcNow,
                     Status = "ACTIVE",
-                    WoParent = woParent,
+                    WoParent = effectiveParent,
                     LineNumber = lineNum,
                     OrderType = orderType,
                     DueDate = ToUtc(line.DueDate),
@@ -403,13 +519,16 @@
                 DbContext.WorkOrders.Add(wo);
                 await DbContext.SaveChangesAsync(); // Save to get the WO Id
 
-                // Auto-allocate this WO to any open releases that need this tool
-                await AutoAllocator.AllocateNewWorkOrder(DbContext, wo);
-                await DbContext.SaveChangesAsync();
+                // Auto-allocate only for Kanban WOs
+                if (!IsNonKanban)
+                {
+                    await AutoAllocator.AllocateNewWorkOrder(DbContext, wo);
+                    await DbContext.SaveChangesAsync();
+                }
             }
 
             await DbContext.SaveChangesAsync();
-            Snackbar.Add($"Created {toolLines.Count} work order(s) under {woParent}.", Severity.Success);
+            Snackbar.Add($"Created {toolLines.Count} work order(s) under {effectiveParent}.", Severity.Success);
 
             // Clear and prepare for next entry
             await ClearForm();
@@ -448,6 +567,7 @@
     private class WoInputLine
     {
         public Tool? SelectedTool { get; set; }
+        public MasterTool? SelectedMasterTool { get; set; }
         public int? ToolId { get; set; }
         public int Quantity { get; set; } = 1;
         public DateTime? DueDate { get; set; }

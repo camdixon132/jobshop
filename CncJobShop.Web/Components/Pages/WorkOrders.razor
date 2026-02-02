@@ -9,6 +9,7 @@
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
 @inject TabManager TabManager
+@inject IJSRuntime JSRuntime
 @rendermode InteractiveServer
 
 <PageTitle>Work Orders</PageTitle>
@@ -86,6 +87,20 @@
                    Disabled="@(!HasSelection)"
                    OnClick="BulkDeleteWorkOrders">
             Delete
+        </MudButton>
+        <MudButton Variant="Variant.Outlined"
+                   Color="Color.Info"
+                   StartIcon="@Icons.Material.Filled.PictureAsPdf"
+                   Disabled="@(!HasSelection)"
+                   OnClick="GenerateBladesPo">
+            Blades PO
+        </MudButton>
+        <MudButton Variant="Variant.Outlined"
+                   Color="Color.Warning"
+                   StartIcon="@Icons.Material.Filled.PictureAsPdf"
+                   Disabled="@(!HasSelection)"
+                   OnClick="GenerateSbsmPo">
+            SBSM PO
         </MudButton>
         @if (HasSelection)
         {
@@ -442,6 +457,63 @@
                 Snackbar.Add($"Error updating work order: {ex.Message}", Severity.Error);
             }
         }
+    }
+
+    // --- Blades PO ---
+
+    private async Task GenerateBladesPo()
+    {
+        if (selectedWorkOrders.Count == 0) return;
+
+        // Check that at least one WO has a QbJobNumber
+        var qbNumbers = selectedWorkOrders
+            .Select(wo => wo.QbJobNumber)
+            .Where(q => !string.IsNullOrWhiteSpace(q))
+            .Distinct()
+            .ToList();
+
+        if (qbNumbers.Count == 0)
+        {
+            Snackbar.Add("Selected work orders have no QB Job Number set.", Severity.Warning);
+            return;
+        }
+
+        if (qbNumbers.Count > 1)
+        {
+            Snackbar.Add("Selected work orders span multiple QB Job Numbers. Select WOs from a single job.", Severity.Warning);
+            return;
+        }
+
+        var ids = selectedWorkOrders.Select(wo => wo.Id).ToArray();
+        await JSRuntime.InvokeVoidAsync("downloadBladesPo", ids);
+    }
+
+    // --- SBSM PO ---
+
+    private async Task GenerateSbsmPo()
+    {
+        if (selectedWorkOrders.Count == 0) return;
+
+        var qbNumbers = selectedWorkOrders
+            .Select(wo => wo.QbJobNumber)
+            .Where(q => !string.IsNullOrWhiteSpace(q))
+            .Distinct()
+            .ToList();
+
+        if (qbNumbers.Count == 0)
+        {
+            Snackbar.Add("Selected work orders have no QB Job Number set.", Severity.Warning);
+            return;
+        }
+
+        if (qbNumbers.Count > 1)
+        {
+            Snackbar.Add("Selected work orders span multiple QB Job Numbers. Select WOs from a single job.", Severity.Warning);
+            return;
+        }
+
+        var ids = selectedWorkOrders.Select(wo => wo.Id).ToArray();
+        await JSRuntime.InvokeVoidAsync("downloadSbsmPo", ids);
     }
 
     // --- Bulk Actions ---
