@@ -1,0 +1,203 @@
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@using CncJobShop.Web.Components.Dialogs
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+<MudText Typo="Typo.h4" Class="mb-4">Settings</MudText>
+
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-3">
+        <MudText Typo="Typo.h6">Material Types</MudText>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="AddMaterialType">
+            Add Material
+        </MudButton>
+    </MudStack>
+
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Define material types and their costs per pound. These values are used to calculate stock cost and heat treat cost for master tools.
+    </MudText>
+
+    @if (loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else if (materials.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info">No material types defined. Add one to get started.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true">
+            <thead>
+                <tr>
+                    <th>Material</th>
+                    <th>Stock Cost ($/lb)</th>
+                    <th>Heat Treat Cost ($/lb)</th>
+                    <th>Tools Using</th>
+                    <th style="width: 120px">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var mat in materials.OrderBy(m => m.Name))
+                {
+                    <tr>
+                        <td><strong>@mat.Name</strong></td>
+                        <td>@($"${mat.StockCostPerLb:F2}")</td>
+                        <td>@($"${mat.HeatTreatCostPerLb:F2}")</td>
+                        <td>
+                            @{
+                                var count = toolCounts.GetValueOrDefault(mat.Name, 0);
+                            }
+                            @if (count > 0)
+                            {
+                                <MudChip T="string" Size="Size.Small" Color="Color.Info">@count tools</MudChip>
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+                            }
+                        </td>
+                        <td>
+                            <MudStack Row="true" Spacing="1">
+                                <MudTooltip Text="Edit">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                                                   Size="Size.Small"
+                                                   Color="Color.Primary"
+                                                   OnClick="@(() => EditMaterialType(mat))" />
+                                </MudTooltip>
+                                <MudTooltip Text="Delete">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                                   Size="Size.Small"
+                                                   Color="Color.Error"
+                                                   OnClick="@(() => DeleteMaterialType(mat))" />
+                                </MudTooltip>
+                            </MudStack>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+</MudPaper>
+
+@code {
+    private List<MaterialType> materials = new();
+    private Dictionary<string, int> toolCounts = new();
+    private bool loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task LoadData()
+    {
+        loading = true;
+        try
+        {
+            materials = await DbContext.MaterialTypes.ToListAsync();
+
+            toolCounts = await DbContext.MasterTools
+                .GroupBy(mt => mt.MaterialType)
+                .Select(g => new { Material = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Material, x => x.Count);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading settings: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task AddMaterialType()
+    {
+        var mat = new MaterialType();
+        var parameters = new DialogParameters { ["Material"] = mat };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = await DialogService.ShowAsync<MaterialTypeDialog>("Add Material Type", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is MaterialType newMat)
+        {
+            try
+            {
+                DbContext.MaterialTypes.Add(newMat);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Material type '{newMat.Name}' added!", Severity.Success);
+                await LoadData();
+            }
+            catch (DbUpdateException)
+            {
+                Snackbar.Add($"A material type named '{newMat.Name}' already exists.", Severity.Error);
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error adding material type: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task EditMaterialType(MaterialType mat)
+    {
+        var parameters = new DialogParameters { ["Material"] = mat };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = await DialogService.ShowAsync<MaterialTypeDialog>("Edit Material Type", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled)
+        {
+            try
+            {
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Material type '{mat.Name}' updated!", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error updating material type: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task DeleteMaterialType(MaterialType mat)
+    {
+        var count = toolCounts.GetValueOrDefault(mat.Name, 0);
+        string message = count > 0
+            ? $"'{mat.Name}' is used by {count} tool(s). Deleting it will not remove the material type from those tools, but their cost calculations will show as unknown. Continue?"
+            : $"Delete material type '{mat.Name}'?";
+
+        bool? confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            message,
+            yesText: "Delete",
+            cancelText: "Cancel");
+
+        if (confirm == true)
+        {
+            try
+            {
+                DbContext.MaterialTypes.Remove(mat);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Material type '{mat.Name}' deleted!", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error deleting material type: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+}

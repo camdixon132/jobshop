@@ -1,0 +1,489 @@
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@using CncJobShop.Web.Components.Dialogs
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject IWebHostEnvironment Env
+@inject NavigationManager Navigation
+@rendermode InteractiveServer
+
+@if (loading)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (tool == null)
+{
+    <MudAlert Severity="Severity.Error">Tool not found.</MudAlert>
+}
+else
+{
+    <MudText Typo="Typo.h5" GutterBottom="true">@tool.PartNumber @(tool.Revision != null ? $"Rev {tool.Revision}" : "")</MudText>
+    <MudStack Row="true" Spacing="4" Class="mb-2" Wrap="Wrap.Wrap">
+        <MudText Typo="Typo.body2"><strong>Die Type:</strong> @(tool.DieType ?? "—")</MudText>
+        <MudText Typo="Typo.body2"><strong>Type:</strong> @(tool.Type ?? "—")</MudText>
+        <MudText Typo="Typo.body2"><strong>Material:</strong> @tool.MaterialType</MudText>
+        @if (tool.SteamGrooveCount.HasValue)
+        {
+            <MudText Typo="Typo.body2"><strong>Steam Grooves:</strong> @(tool.SteamGrooveCount)SG</MudText>
+        }
+        @if (!string.IsNullOrEmpty(tool.AdditionalFeatures))
+        {
+            <MudText Typo="Typo.body2"><strong>Features:</strong> @tool.AdditionalFeatures</MudText>
+        }
+    </MudStack>
+
+    @* Dimensions card *@
+    <MudText Typo="Typo.h6" Class="mt-4 mb-2">Dimensions & Stock</MudText>
+    <MudGrid Class="mb-4">
+        <MudItem xs="12">
+            <MudPaper Class="pa-3">
+                <MudStack Row="true" Spacing="4" Justify="Justify.SpaceEvenly" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Finish OD (mm)</MudText>
+                        <MudText Typo="Typo.h6">@(tool.FinishOdMm.HasValue ? $"{tool.FinishOdMm.Value:F3}" : "—")</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Finish Length (mm)</MudText>
+                        <MudText Typo="Typo.h6">@(tool.FinishLengthMm.HasValue ? $"{tool.FinishLengthMm.Value:F3}" : "—")</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Finish OD (in)</MudText>
+                        <MudText Typo="Typo.h6">@(tool.FinishOdIn.HasValue ? $"{tool.FinishOdIn.Value:F4}" : "—")</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Finish Length (in)</MudText>
+                        <MudText Typo="Typo.h6">@(tool.FinishLengthIn.HasValue ? $"{tool.FinishLengthIn.Value:F4}" : "—")</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Stock OD</MudText>
+                        <MudText Typo="Typo.h6" Color="Color.Primary">@(tool.StockOd.HasValue ? $"{tool.StockOd.Value:F3}" : "—")</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Stock Length</MudText>
+                        <MudText Typo="Typo.h6" Color="Color.Primary">@(tool.StockLength.HasValue ? $"{tool.StockLength.Value:F3}" : "—")</MudText>
+                    </MudStack>
+                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Stock Weight</MudText>
+                        <MudText Typo="Typo.h6" Color="Color.Primary">@(tool.StockWeight.HasValue ? $"{tool.StockWeight.Value:F0} lbs" : "—")</MudText>
+                    </MudStack>
+                </MudStack>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+
+    @* Price Breaks *@
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mt-4 mb-2">
+        <MudText Typo="Typo.h6">Price Breaks</MudText>
+        <MudButton Variant="Variant.Outlined"
+                   Color="Color.Primary"
+                   Size="Size.Small"
+                   StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="AddPriceBreak">
+            Add Price Break
+        </MudButton>
+    </MudStack>
+
+    @if (priceBreaks.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">No price breaks defined.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+            <thead>
+                <tr>
+                    <th>Quantity</th>
+                    <th>Unit Price</th>
+                    <th style="width: 100px">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var pb in priceBreaks.OrderBy(p => p.Quantity))
+                {
+                    <tr>
+                        <td>@pb.Quantity pc</td>
+                        <td>$@pb.Price.ToString("F2")</td>
+                        <td>
+                            <MudStack Row="true" Spacing="1">
+                                <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                                               Size="Size.Small"
+                                               Color="Color.Primary"
+                                               OnClick="@(() => EditPriceBreak(pb))" />
+                                <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                               Size="Size.Small"
+                                               Color="Color.Error"
+                                               OnClick="@(() => DeletePriceBreak(pb))" />
+                            </MudStack>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+
+    @* Costs *@
+    <MudText Typo="Typo.h6" Class="mt-4 mb-2">Costs</MudText>
+    <MudPaper Class="pa-3 mb-4">
+        <MudStack Row="true" Spacing="6" Wrap="Wrap.Wrap">
+            <MudStack Spacing="0">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Material</MudText>
+                <MudText Typo="Typo.body1">@tool.MaterialType</MudText>
+            </MudStack>
+            <MudStack Spacing="0">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Blades Cost</MudText>
+                <MudText Typo="Typo.body1">@(tool.BladesCost.HasValue ? $"${tool.BladesCost.Value:F2}" : "—")</MudText>
+            </MudStack>
+            @if (tool.StockWeight.HasValue && material != null)
+            {
+                var stockCost = tool.StockWeight.Value * material.StockCostPerLb;
+                var htCost = tool.StockWeight.Value * material.HeatTreatCostPerLb;
+                var totalMaterial = stockCost + htCost + (tool.BladesCost ?? 0m);
+
+                <MudStack Spacing="0">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Stock Cost (@tool.MaterialType at @($"${material.StockCostPerLb:F2}")/lb)</MudText>
+                    <MudText Typo="Typo.body1">@($"${stockCost:F2}")</MudText>
+                </MudStack>
+                <MudStack Spacing="0">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Heat Treat Cost (@tool.MaterialType at @($"${material.HeatTreatCostPerLb:F2}")/lb)</MudText>
+                    <MudText Typo="Typo.body1">@($"${htCost:F2}")</MudText>
+                </MudStack>
+                <MudStack Spacing="0">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Total Material Cost</MudText>
+                    <MudText Typo="Typo.body1" Color="Color.Primary">
+                        @($"${totalMaterial:F2}")
+                    </MudText>
+                </MudStack>
+            }
+            else if (tool.StockWeight.HasValue && material == null)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true">
+                    Material type '@tool.MaterialType' not found in settings. Configure it on the Settings page.
+                </MudAlert>
+            }
+        </MudStack>
+    </MudPaper>
+
+    @* Quote Info *@
+    <MudText Typo="Typo.h6" Class="mt-4 mb-2">Quote Information</MudText>
+    <MudPaper Class="pa-3 mb-4">
+        <MudStack Row="true" Spacing="6" Wrap="Wrap.Wrap">
+            <MudStack Spacing="0">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Quote Number</MudText>
+                <MudText Typo="Typo.body1">@(tool.QuoteNumber ?? "—")</MudText>
+            </MudStack>
+            <MudStack Spacing="0">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Quote Date</MudText>
+                <MudText Typo="Typo.body1">@(tool.QuoteDate?.ToString("MM/dd/yyyy") ?? "—")</MudText>
+            </MudStack>
+            <MudStack Spacing="0">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Quoted By</MudText>
+                <MudText Typo="Typo.body1">@(tool.QuotedBy ?? "—")</MudText>
+            </MudStack>
+            <MudStack Spacing="0">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">PO Received</MudText>
+                @if (tool.PoReceived)
+                {
+                    <MudChip T="string" Color="Color.Success" Size="Size.Small">Yes</MudChip>
+                }
+                else
+                {
+                    <MudChip T="string" Color="Color.Default" Size="Size.Small">No</MudChip>
+                }
+            </MudStack>
+        </MudStack>
+    </MudPaper>
+
+    @* Documents *@
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mt-4 mb-2">
+        <MudText Typo="Typo.h6">Documents</MudText>
+        <MudFileUpload T="IBrowserFile"
+                       Accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx"
+                       FilesChanged="UploadFile"
+                       MaximumFileCount="1">
+            <ActivatorContent>
+                <MudButton Variant="Variant.Outlined"
+                           Color="Color.Primary"
+                           Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.AttachFile"
+                           Disabled="@uploading">
+                    @if (uploading)
+                    {
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-2" />
+                        <span>Uploading...</span>
+                    }
+                    else
+                    {
+                        <span>Attach File</span>
+                    }
+                </MudButton>
+            </ActivatorContent>
+        </MudFileUpload>
+    </MudStack>
+
+    @if (documents.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">No documents attached.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+            <thead>
+                <tr>
+                    <th>File Name</th>
+                    <th>Type</th>
+                    <th>Description</th>
+                    <th>Uploaded</th>
+                    <th style="width: 120px">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var doc in documents.OrderBy(d => d.DocumentType).ThenBy(d => d.FileName))
+                {
+                    <tr>
+                        <td>@doc.FileName</td>
+                        <td><MudChip T="string" Size="Size.Small" Color="@GetDocTypeColor(doc.DocumentType)">@doc.DocumentType</MudChip></td>
+                        <td>@(doc.Description ?? "—")</td>
+                        <td>@doc.UploadDate.ToLocalTime().ToString("MM/dd/yyyy")</td>
+                        <td>
+                            <MudStack Row="true" Spacing="1">
+                                <MudTooltip Text="Open">
+                                    <MudIconButton Icon="@Icons.Material.Filled.OpenInNew"
+                                                   Size="Size.Small"
+                                                   Color="Color.Primary"
+                                                   OnClick="@(() => OpenDocument(doc))" />
+                                </MudTooltip>
+                                <MudTooltip Text="Delete">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                                   Size="Size.Small"
+                                                   Color="Color.Error"
+                                                   OnClick="@(() => DeleteDocument(doc))" />
+                                </MudTooltip>
+                            </MudStack>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+}
+
+@code {
+    [Parameter]
+    public int MasterToolId { get; set; }
+
+    private MasterTool? tool;
+    private MaterialType? material;
+    private List<MasterToolPriceBreak> priceBreaks = new();
+    private List<MasterToolDocument> documents = new();
+    private bool loading = true;
+    private bool uploading = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task LoadData()
+    {
+        loading = true;
+        try
+        {
+            tool = await DbContext.MasterTools
+                .Include(mt => mt.PriceBreaks)
+                .Include(mt => mt.Documents)
+                .FirstOrDefaultAsync(mt => mt.Id == MasterToolId);
+
+            if (tool != null)
+            {
+                priceBreaks = tool.PriceBreaks.ToList();
+                documents = tool.Documents.ToList();
+
+                material = await DbContext.MaterialTypes
+                    .FirstOrDefaultAsync(m => m.Name == tool.MaterialType);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading tool data: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task AddPriceBreak()
+    {
+        var pb = new MasterToolPriceBreak { MasterToolId = MasterToolId };
+        var parameters = new DialogParameters { ["PriceBreak"] = pb };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = await DialogService.ShowAsync<PriceBreakDialog>("Add Price Break", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is MasterToolPriceBreak newPb)
+        {
+            try
+            {
+                DbContext.MasterToolPriceBreaks.Add(newPb);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add("Price break added!", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error adding price break: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task EditPriceBreak(MasterToolPriceBreak pb)
+    {
+        var parameters = new DialogParameters { ["PriceBreak"] = pb };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = await DialogService.ShowAsync<PriceBreakDialog>("Edit Price Break", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled)
+        {
+            try
+            {
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add("Price break updated!", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error updating price break: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task DeletePriceBreak(MasterToolPriceBreak pb)
+    {
+        bool? confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            $"Delete price break for {pb.Quantity} pc @ ${pb.Price:F2}?",
+            yesText: "Delete",
+            cancelText: "Cancel");
+
+        if (confirm == true)
+        {
+            try
+            {
+                DbContext.MasterToolPriceBreaks.Remove(pb);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add("Price break deleted!", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error deleting price break: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task UploadFile(IBrowserFile file)
+    {
+        if (file == null || tool == null) return;
+
+        uploading = true;
+        StateHasChanged();
+
+        try
+        {
+            // Save to ToolDocuments/{PartNumber}/ folder
+            var contentRoot = Env.ContentRootPath;
+            var kanbanRoot = Directory.GetParent(contentRoot)?.FullName ?? contentRoot;
+            var docFolder = Path.Combine(kanbanRoot, "ToolDocuments", tool.PartNumber);
+            Directory.CreateDirectory(docFolder);
+
+            var filePath = Path.Combine(docFolder, file.Name);
+
+            // Save the file (max 50MB)
+            await using var stream = file.OpenReadStream(maxAllowedSize: 50 * 1024 * 1024);
+            await using var fs = new FileStream(filePath, FileMode.Create);
+            await stream.CopyToAsync(fs);
+
+            // Determine document type from extension
+            var ext = Path.GetExtension(file.Name).ToLowerInvariant();
+            var docType = ext switch
+            {
+                ".pdf" => "Blueprint",
+                ".doc" or ".docx" => "Document",
+                ".xls" or ".xlsx" => "Spreadsheet",
+                ".png" or ".jpg" or ".jpeg" => "Image",
+                _ => "Other"
+            };
+
+            var doc = new MasterToolDocument
+            {
+                MasterToolId = MasterToolId,
+                FileName = file.Name,
+                FilePath = filePath,
+                DocumentType = docType,
+                UploadDate = DateTime.UtcNow
+            };
+
+            DbContext.MasterToolDocuments.Add(doc);
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"File '{file.Name}' attached!", Severity.Success);
+            await LoadData();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error uploading file: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            uploading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void OpenDocument(MasterToolDocument doc)
+    {
+        var url = $"{Navigation.BaseUri}api/documents/{doc.Id}";
+        Navigation.NavigateTo(url, forceLoad: true);
+    }
+
+    private async Task DeleteDocument(MasterToolDocument doc)
+    {
+        bool? confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            $"Remove '{doc.FileName}' from this tool?",
+            yesText: "Delete",
+            cancelText: "Cancel");
+
+        if (confirm == true)
+        {
+            try
+            {
+                DbContext.MasterToolDocuments.Remove(doc);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add("Document removed!", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error removing document: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private static Color GetDocTypeColor(string docType)
+    {
+        return docType switch
+        {
+            "Blueprint" => Color.Info,
+            "Document" => Color.Secondary,
+            "Spreadsheet" => Color.Success,
+            "Image" => Color.Warning,
+            _ => Color.Default
+        };
+    }
+}

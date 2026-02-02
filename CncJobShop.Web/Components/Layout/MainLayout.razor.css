@@ -13,7 +13,8 @@ main {
 }
 
 .sidebar {
-    background-image: linear-gradient(180deg, rgb(5, 39, 103) 0%, #3a0647 70%);
+    background-color: #161b22;
+    border-right: 1px solid #30363d;
 }
 
 .tab-container {
@@ -53,9 +54,10 @@ main {
 }
 
 #blazor-error-ui {
-    background: lightyellow;
+    background: #2a2a48;
+    color: #e0e0e0;
     bottom: 0;
-    box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.2);
+    box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.5);
     display: none;
     left: 0;
     padding: 0.6rem 1.25rem 0.7rem 1.25rem;

@@ -20,7 +20,17 @@
       "Bash(dir:*)",
       "Bash(del \"\\\\?\\\\C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\NUL\")",
       "Bash(cmd.exe /c 'del \"\"\\\\\\\\?\\\\C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\NUL\"\"')",
-      "Bash(powershell.exe -Command \"Remove-Item -LiteralPath ''\\\\?\\\\C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\NUL'' -Force\")"
+      "Bash(powershell.exe -Command \"Remove-Item -LiteralPath ''\\\\?\\\\C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\NUL'' -Force\")",
+      "Bash(dotnet csharp:*)",
+      "Bash(powershell -Command \"Get-ChildItem -Recurse -Filter ''MudBlazor.dll'' | Select-Object -First 1 -ExpandProperty FullName\")",
+      "Bash(powershell -Command \"[System.Reflection.Assembly]::LoadFrom\\(''C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\CncJobShop.Web\\\\bin\\\\Debug\\\\net8.0\\\\MudBlazor.dll''\\) | Out-Null; [MudBlazor.Typography].GetProperty\\(''Default''\\).PropertyType.FullName\")",
+      "Bash(powershell -Command \"$a = [System.Reflection.Assembly]::LoadFrom\\(''C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\CncJobShop.Web\\\\bin\\\\Debug\\\\net8.0\\\\MudBlazor.dll''\\); $t = $a.GetType\\(''MudBlazor.Typography''\\); $t.GetProperty\\(''Default''\\).PropertyType.FullName\")",
+      "Bash(powershell -File - <<'PSEOF'\n$a = [System.Reflection.Assembly]::LoadFrom\\(\"C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\CncJobShop.Web\\\\bin\\\\Debug\\\\net8.0\\\\MudBlazor.dll\"\\)\n$t = $a.GetType\\(\"MudBlazor.Typography\"\\)\n$p = $t.GetProperty\\(\"Default\"\\)\nWrite-Output $p.PropertyType.FullName\nPSEOF)",
+      "Bash(powershell -File - <<'PSEOF'\n$a = [System.Reflection.Assembly]::LoadFrom\\(\"C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\CncJobShop.Web\\\\bin\\\\Debug\\\\net8.0\\\\MudBlazor.dll\"\\)\n$a.GetExportedTypes\\(\\) | Where-Object { $_.Name -like \"*Typo*\" } | ForEach-Object { $_.FullName }\nPSEOF)",
+      "WebSearch",
+      "Bash(copy:*)",
+      "Bash(powershell -Command \"Get-Process -Name ''CncJobShop.Web'' -ErrorAction SilentlyContinue | Stop-Process -Force; Write-Output ''Done''\")",
+      "Bash(powershell:*)"
     ]
   }
 }

@@ -1,4 +1,6 @@
-﻿<MudThemeProvider />
+@using MudBlazor
+
+<MudThemeProvider Theme="_theme" IsDarkMode="true" />
 <MudPopoverProvider />
 <MudDialogProvider />
 <MudSnackbarProvider />
@@ -9,3 +11,100 @@
         <FocusOnNavigate RouteData="routeData" Selector="h1" />
     </Found>
 </Router>
+
+@code {
+    private MudTheme _theme = new()
+    {
+        PaletteDark = new PaletteDark()
+        {
+            Black = "#010409",
+            White = "#ffffff",
+            Background = "#0d1117",
+            BackgroundGray = "#161b22",
+            Surface = "#161b22",
+            DrawerBackground = "#161b22",
+            DrawerText = "#c9d1d9",
+            DrawerIcon = "#8b949e",
+            AppbarBackground = "#161b22",
+            AppbarText = "#c9d1d9",
+            Primary = "#58a6ff",
+            PrimaryContrastText = "#ffffff",
+            Secondary = "#bc8cff",
+            SecondaryContrastText = "#ffffff",
+            Tertiary = "#d29922",
+            TertiaryContrastText = "#ffffff",
+            Info = "#58a6ff",
+            InfoContrastText = "#ffffff",
+            Success = "#3fb950",
+            SuccessContrastText = "#ffffff",
+            Warning = "#d29922",
+            WarningContrastText = "#ffffff",
+            Error = "#f85149",
+            ErrorContrastText = "#ffffff",
+            Dark = "#21262d",
+            DarkContrastText = "#c9d1d9",
+            TextPrimary = "#c9d1d9",
+            TextSecondary = "#8b949e",
+            TextDisabled = "#484f58",
+            ActionDefault = "#8b949e",
+            ActionDisabled = "rgba(255,255,255,0.26)",
+            ActionDisabledBackground = "rgba(255,255,255,0.12)",
+            LinesDefault = "#30363d",
+            LinesInputs = "#30363d",
+            TableLines = "#30363d",
+            TableStriped = "rgba(255,255,255,0.02)",
+            TableHover = "rgba(177,186,196,0.08)",
+            Divider = "#30363d",
+            DividerLight = "#21262d",
+            HoverOpacity = 0.08,
+            GrayDefault = "#8b949e",
+            GrayLight = "#c9d1d9",
+            GrayLighter = "#f0f6fc",
+            GrayDark = "#484f58",
+            GrayDarker = "#30363d",
+            OverlayDark = "rgba(1,4,9,0.60)",
+            OverlayLight = "rgba(255,255,255,0.06)",
+        },
+        Typography = new Typography()
+        {
+            Default = new DefaultTypography()
+            {
+                FontFamily = new[] { "Roboto", "Helvetica", "Arial", "sans-serif" },
+                FontSize = "0.875rem",
+                LineHeight = "1.5",
+            },
+            H4 = new H4Typography()
+            {
+                FontSize = "1.5rem",
+                FontWeight = 600,
+            },
+            H5 = new H5Typography()
+            {
+                FontSize = "1.25rem",
+                FontWeight = 600,
+            },
+            H6 = new H6Typography()
+            {
+                FontSize = "1rem",
+                FontWeight = 600,
+            },
+            Body1 = new Body1Typography()
+            {
+                FontSize = "0.875rem",
+            },
+            Body2 = new Body2Typography()
+            {
+                FontSize = "0.8125rem",
+            },
+            Caption = new CaptionTypography()
+            {
+                FontSize = "0.75rem",
+            },
+            Subtitle2 = new Subtitle2Typography()
+            {
+                FontSize = "0.8125rem",
+                FontWeight = 600,
+            },
+        }
+    };
+}

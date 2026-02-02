@@ -6,6 +6,9 @@ namespace CncJobShop.Infrastructure.Data
     {
         public static void SeedData(ApplicationDbContext context)
         {
+            // Seed material types if not present
+            SeedMaterialTypes(context);
+
             // Only seed if database is empty
             if (context.Tools.Any())
                 return;
@@ -486,6 +489,23 @@ namespace CncJobShop.Infrastructure.Data
             Console.WriteLine($"  {flowEvents.Count} WOFlow Events");
             Console.WriteLine($"  {allocations.Count} Allocations");
             Console.WriteLine("  ** 2 release lines intentionally left SHORT for testing **");
+        }
+
+        private static void SeedMaterialTypes(ApplicationDbContext context)
+        {
+            if (context.MaterialTypes.Any())
+                return;
+
+            var h13 = new MaterialType
+            {
+                Name = "H13",
+                StockCostPerLb = 2.39m,
+                HeatTreatCostPerLb = 0.80m
+            };
+
+            context.MaterialTypes.Add(h13);
+            context.SaveChanges();
+            Console.WriteLine("Seeded default material type: H13 ($2.39/lb stock, $0.80/lb heat treat)");
         }
     }
 }

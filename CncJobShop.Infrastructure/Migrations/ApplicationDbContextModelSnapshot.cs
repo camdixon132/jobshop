@@ -111,6 +111,185 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.ToTable("InventoryLines");
                 });
 
+            modelBuilder.Entity("CncJobShop.Domain.Entities.MasterTool", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AdditionalFeatures")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<decimal?>("BladesCost")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateTime>("CreatedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DieType")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<decimal?>("FinishLengthMm")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal?>("FinishOdMm")
+                        .HasColumnType("numeric");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LastModifiedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("MaterialType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("PartNumber")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<bool>("PoReceived")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("QuoteDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("QuoteNumber")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("QuotedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Revision")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<int?>("SteamGrooveCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Type")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DieType");
+
+                    b.HasIndex("IsActive");
+
+                    b.HasIndex("PartNumber")
+                        .IsUnique();
+
+                    b.ToTable("MasterTools");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.MasterToolDocument", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("DocumentType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("FilePath")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int>("MasterToolId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UploadDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MasterToolId");
+
+                    b.ToTable("MasterToolDocuments");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.MasterToolPriceBreak", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("MasterToolId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("Price")
+                        .HasColumnType("numeric");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MasterToolId", "Quantity")
+                        .IsUnique();
+
+                    b.ToTable("MasterToolPriceBreaks");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.MaterialType", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("HeatTreatCostPerLb")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateTime?>("LastModifiedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<decimal>("StockCostPerLb")
+                        .HasColumnType("numeric");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("MaterialTypes");
+                });
+
             modelBuilder.Entity("CncJobShop.Domain.Entities.MilkRunItem", b =>
                 {
                     b.Property<int>("Id")
@@ -577,6 +756,28 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.Navigation("Tool");
                 });
 
+            modelBuilder.Entity("CncJobShop.Domain.Entities.MasterToolDocument", b =>
+                {
+                    b.HasOne("CncJobShop.Domain.Entities.MasterTool", "MasterTool")
+                        .WithMany("Documents")
+                        .HasForeignKey("MasterToolId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("MasterTool");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.MasterToolPriceBreak", b =>
+                {
+                    b.HasOne("CncJobShop.Domain.Entities.MasterTool", "MasterTool")
+                        .WithMany("PriceBreaks")
+                        .HasForeignKey("MasterToolId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("MasterTool");
+                });
+
             modelBuilder.Entity("CncJobShop.Domain.Entities.MilkRunItem", b =>
                 {
                     b.HasOne("CncJobShop.Domain.Entities.ReleaseLineItem", "ReleaseLineItem")
@@ -683,6 +884,13 @@ namespace CncJobShop.Infrastructure.Migrations
             modelBuilder.Entity("CncJobShop.Domain.Entities.InventoryLine", b =>
                 {
                     b.Navigation("Allocations");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.MasterTool", b =>
+                {
+                    b.Navigation("Documents");
+
+                    b.Navigation("PriceBreaks");
                 });
 
             modelBuilder.Entity("CncJobShop.Domain.Entities.PurchaseOrder", b =>

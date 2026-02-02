@@ -1,0 +1,74 @@
+@using MudBlazor
+@using CncJobShop.Domain.Entities
+
+<MudDialog>
+    <DialogContent>
+        <MudForm @ref="form" @bind-IsValid="@success">
+            <MudGrid>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="Material.Name"
+                                  Label="Material Name"
+                                  Required="true"
+                                  RequiredError="Name is required"
+                                  Placeholder="e.g. H13, S7, D2"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudNumericField @bind-Value="Material.StockCostPerLb"
+                                     Label="Stock Cost ($/lb)"
+                                     Required="true"
+                                     Format="F2"
+                                     Min="0m"
+                                     Adornment="Adornment.Start"
+                                     AdornmentText="$"
+                                     Variant="Variant.Outlined" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudNumericField @bind-Value="Material.HeatTreatCostPerLb"
+                                     Label="Heat Treat Cost ($/lb)"
+                                     Required="true"
+                                     Format="F2"
+                                     Min="0m"
+                                     Adornment="Adornment.Start"
+                                     AdornmentText="$"
+                                     Variant="Variant.Outlined" />
+                </MudItem>
+            </MudGrid>
+        </MudForm>
+    </DialogContent>
+
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary"
+                   Variant="Variant.Filled"
+                   OnClick="Submit"
+                   Disabled="@(!success)">
+            Save
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter]
+    public MaterialType Material { get; set; } = new();
+
+    private MudForm form = null!;
+    private bool success;
+
+    private async Task Submit()
+    {
+        await form.Validate();
+        if (form.IsValid)
+        {
+            MudDialog.Close(DialogResult.Ok(Material));
+        }
+    }
+
+    private void Cancel()
+    {
+        MudDialog.Cancel();
+    }
+}

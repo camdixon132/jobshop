@@ -60,6 +60,50 @@
     </MudGrid>
 </MudPaper>
 
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudText Typo="Typo.h6" Class="mb-2">Import Master Tool List</MudText>
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Import tools from your Tool Master Table Excel file into the Master Tool database.
+        This will clear existing master tool data and replace it.
+    </MudText>
+    <MudGrid>
+        <MudItem xs="12">
+            <MudTextField T="string"
+                          @bind-Value="masterToolFilePath"
+                          Label="Tool Master Table File Path"
+                          Variant="Variant.Outlined"
+                          HelperText="Full path to Tool Master Table.xlsx" />
+        </MudItem>
+        <MudItem xs="12">
+            <MudStack Row="true" Spacing="4">
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Secondary"
+                           StartIcon="@Icons.Material.Filled.Upload"
+                           OnClick="RunMasterToolImport"
+                           Disabled="@importingMasterTools">
+                    @if (importingMasterTools)
+                    {
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-2" />
+                        <span>Importing...</span>
+                    }
+                    else
+                    {
+                        <span>Import Master Tools</span>
+                    }
+                </MudButton>
+                @if (masterToolImportComplete)
+                {
+                    <MudChip T="string"
+                             Color="@(masterToolImportSuccess ? Color.Success : Color.Error)"
+                             Size="Size.Medium">
+                        @(masterToolImportSuccess ? "Import Successful" : "Import Failed")
+                    </MudChip>
+                }
+            </MudStack>
+        </MudItem>
+    </MudGrid>
+</MudPaper>
+
 @if (logMessages.Count > 0)
 {
     <MudPaper Elevation="2" Class="pa-4">
@@ -82,6 +126,11 @@
     private bool importSuccess = false;
     private List<string> logMessages = new();
 
+    private string masterToolFilePath = "";
+    private bool importingMasterTools = false;
+    private bool masterToolImportComplete = false;
+    private bool masterToolImportSuccess = false;
+
     protected override void OnInitialized()
     {
         // Default to the known file location
@@ -92,6 +141,10 @@
 
         if (File.Exists(defaultPath))
             filePath = defaultPath;
+
+        var defaultMasterToolPath = Path.Combine(kanbanRoot, "Tool Master Table.xlsx");
+        if (File.Exists(defaultMasterToolPath))
+            masterToolFilePath = defaultMasterToolPath;
     }
 
     private async Task RunImport()
@@ -134,6 +187,50 @@
         {
             importing = false;
             importComplete = true;
+            StateHasChanged();
+        }
+    }
+
+    private async Task RunMasterToolImport()
+    {
+        if (string.IsNullOrWhiteSpace(masterToolFilePath))
+        {
+            Snackbar.Add("Please enter the master tool file path.", Severity.Warning);
+            return;
+        }
+
+        if (!File.Exists(masterToolFilePath))
+        {
+            Snackbar.Add($"File not found: {masterToolFilePath}", Severity.Error);
+            return;
+        }
+
+        importingMasterTools = true;
+        masterToolImportComplete = false;
+        logMessages.Clear();
+        StateHasChanged();
+
+        try
+        {
+            var importer = new ExcelImportService(DbContext);
+            masterToolImportSuccess = await importer.ImportMasterTools(masterToolFilePath);
+            logMessages = importer.Log.ToList();
+
+            if (masterToolImportSuccess)
+                Snackbar.Add("Master tool import completed!", Severity.Success);
+            else
+                Snackbar.Add("Master tool import failed. Check the log below.", Severity.Error);
+        }
+        catch (Exception ex)
+        {
+            masterToolImportSuccess = false;
+            logMessages.Add($"MASTER TOOL IMPORT FAILED: {ex.Message}");
+            Snackbar.Add($"Error: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            importingMasterTools = false;
+            masterToolImportComplete = true;
             StateHasChanged();
         }
     }

@@ -78,6 +78,14 @@ namespace CncJobShop.Infrastructure.Data
         /// </summary>
         public DbSet<WorkOrderStageLog> WorkOrderStageLogs { get; set; } = null!;
 
+        public DbSet<MasterTool> MasterTools { get; set; } = null!;
+
+        public DbSet<MasterToolPriceBreak> MasterToolPriceBreaks { get; set; } = null!;
+
+        public DbSet<MasterToolDocument> MasterToolDocuments { get; set; } = null!;
+
+        public DbSet<MaterialType> MaterialTypes { get; set; } = null!;
+
         /// <summary>
         /// OnModelCreating - this is where we configure relationships, indexes, and constraints
         /// Think of this as defining the "rules" for how tables relate to each other
@@ -242,6 +250,42 @@ namespace CncJobShop.Infrastructure.Data
                     .OnDelete(DeleteBehavior.Cascade);
             });
 
+            // Configure MasterTool entity
+            modelBuilder.Entity<MasterTool>(entity =>
+            {
+                entity.HasIndex(mt => mt.PartNumber).IsUnique();
+                entity.HasIndex(mt => mt.DieType);
+                entity.HasIndex(mt => mt.IsActive);
+            });
+
+            // Configure MasterToolPriceBreak entity
+            modelBuilder.Entity<MasterToolPriceBreak>(entity =>
+            {
+                entity.HasIndex(pb => new { pb.MasterToolId, pb.Quantity }).IsUnique();
+
+                entity.HasOne(pb => pb.MasterTool)
+                    .WithMany(mt => mt.PriceBreaks)
+                    .HasForeignKey(pb => pb.MasterToolId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // Configure MasterToolDocument entity
+            modelBuilder.Entity<MasterToolDocument>(entity =>
+            {
+                entity.HasIndex(d => d.MasterToolId);
+
+                entity.HasOne(d => d.MasterTool)
+                    .WithMany(mt => mt.Documents)
+                    .HasForeignKey(d => d.MasterToolId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // Configure MaterialType entity
+            modelBuilder.Entity<MaterialType>(entity =>
+            {
+                entity.HasIndex(m => m.Name).IsUnique();
+            });
+
             // Configure WOFlowEvent entity
             modelBuilder.Entity<WOFlowEvent>(entity =>
             {
@@ -309,6 +353,14 @@ namespace CncJobShop.Infrastructure.Data
                 else if (entry.Entity is Release release)
                 {
                     release.LastModifiedDate = DateTime.UtcNow;
+                }
+                else if (entry.Entity is MasterTool masterTool)
+                {
+                    masterTool.LastModifiedDate = DateTime.UtcNow;
+                }
+                else if (entry.Entity is MaterialType materialType)
+                {
+                    materialType.LastModifiedDate = DateTime.UtcNow;
                 }
             }
         }

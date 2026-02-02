@@ -620,6 +620,174 @@ namespace CncJobShop.Web.Services
             _log.Add($"Imported {count} inventory lines.");
         }
 
+        public async Task<bool> ImportMasterTools(string filePath)
+        {
+            try
+            {
+                using var workbook = new XLWorkbook(filePath);
+                var ws = workbook.Worksheets.First(); // "Quote" sheet
+
+                // Clear existing master tool data
+                _log.Add("Clearing existing master tool data...");
+                _db.MasterToolDocuments.RemoveRange(_db.MasterToolDocuments);
+                _db.MasterToolPriceBreaks.RemoveRange(_db.MasterToolPriceBreaks);
+                _db.MasterTools.RemoveRange(_db.MasterTools);
+                await _db.SaveChangesAsync();
+
+                int toolCount = 0;
+                int priceCount = 0;
+
+                // Row 1 = Heat Treat Price, Row 2 = H13 Price, Row 3 = Headers, Data starts at Row 4
+                var rows = ws.RowsUsed().Skip(3); // Skip config rows + header
+
+                foreach (var row in rows)
+                {
+                    var partNumber = row.Cell(1).GetString().Trim();
+                    if (string.IsNullOrEmpty(partNumber)) continue;
+
+                    var revision = row.Cell(2).GetString().Trim();
+                    var dieType = row.Cell(3).GetString().Trim();
+
+                    // Parse finish dimensions (mm)
+                    decimal? finishOdMm = ParseDecimal(row.Cell(4));
+                    decimal? finishLengthMm = ParseDecimal(row.Cell(5));
+
+                    // Parse steam grooves / features (col 6)
+                    var steamRaw = row.Cell(6).GetString().Trim();
+                    int? steamGrooveCount = null;
+                    string? additionalFeatures = null;
+                    ParseSteamGrooves(steamRaw, out steamGrooveCount, out additionalFeatures);
+
+                    // Parse blades cost (col 18)
+                    decimal? bladesCost = ParseDecimal(row.Cell(18));
+
+                    // Quote info
+                    var quoteNumber = row.Cell(19).GetString().Trim();
+                    DateTime? quoteDate = ParseDate(row.Cell(20).Value);
+                    var quotedBy = row.Cell(21).GetString().Trim();
+                    var poReceivedStr = row.Cell(22).GetString().Trim();
+                    bool poReceived = poReceivedStr.Equals("Yes", StringComparison.OrdinalIgnoreCase);
+
+                    // Type (col 23)
+                    var type = row.Cell(23).GetString().Trim();
+
+                    var masterTool = new MasterTool
+                    {
+                        PartNumber = partNumber,
+                        Revision = string.IsNullOrEmpty(revision) ? null : revision,
+                        DieType = string.IsNullOrEmpty(dieType) ? null : dieType,
+                        FinishOdMm = finishOdMm,
+                        FinishLengthMm = finishLengthMm,
+                        SteamGrooveCount = steamGrooveCount,
+                        AdditionalFeatures = additionalFeatures,
+                        BladesCost = bladesCost,
+                        QuoteNumber = string.IsNullOrEmpty(quoteNumber) ? null : quoteNumber,
+                        QuoteDate = quoteDate.HasValue ? DateTime.SpecifyKind(quoteDate.Value, DateTimeKind.Utc) : null,
+                        QuotedBy = string.IsNullOrEmpty(quotedBy) ? null : quotedBy,
+                        PoReceived = poReceived,
+                        Type = string.IsNullOrEmpty(type) ? null : type,
+                        MaterialType = "H13",
+                        IsActive = true
+                    };
+
+                    _db.MasterTools.Add(masterTool);
+                    toolCount++;
+
+                    // Import price breaks (cols 8, 9, 10)
+                    decimal? price1 = ParseDecimal(row.Cell(8));
+                    decimal? price2 = ParseDecimal(row.Cell(9));
+                    decimal? price4 = ParseDecimal(row.Cell(10));
+
+                    if (price1.HasValue && price1.Value > 0)
+                    {
+                        masterTool.PriceBreaks.Add(new MasterToolPriceBreak { Quantity = 1, Price = price1.Value });
+                        priceCount++;
+                    }
+                    if (price2.HasValue && price2.Value > 0)
+                    {
+                        masterTool.PriceBreaks.Add(new MasterToolPriceBreak { Quantity = 2, Price = price2.Value });
+                        priceCount++;
+                    }
+                    if (price4.HasValue && price4.Value > 0)
+                    {
+                        masterTool.PriceBreaks.Add(new MasterToolPriceBreak { Quantity = 4, Price = price4.Value });
+                        priceCount++;
+                    }
+                }
+
+                await _db.SaveChangesAsync();
+                _log.Add($"Imported {toolCount} master tools with {priceCount} price breaks.");
+
+                // Auto-link prints from the Prints folder
+                var printsFolder = Path.Combine(Path.GetDirectoryName(filePath) ?? "", "Prints");
+                if (Directory.Exists(printsFolder))
+                {
+                    await LinkPrints(printsFolder);
+                }
+                else
+                {
+                    _log.Add($"WARNING: Prints folder not found at {printsFolder}, skipping document linking.");
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _log.Add($"MASTER TOOL IMPORT FAILED: {ex.Message}");
+                _log.Add(ex.StackTrace ?? "");
+                return false;
+            }
+        }
+
+        private static decimal? ParseDecimal(IXLCell cell)
+        {
+            var val = cell.Value;
+            if (val.IsNumber)
+                return (decimal)val.GetNumber();
+            if (val.IsText)
+            {
+                var text = val.GetText().Trim();
+                if (text.Equals("Unknown", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(text))
+                    return null;
+                if (decimal.TryParse(text, out decimal d))
+                    return d;
+            }
+            return null;
+        }
+
+        private static void ParseSteamGrooves(string raw, out int? grooveCount, out string? features)
+        {
+            grooveCount = null;
+            features = null;
+
+            if (string.IsNullOrEmpty(raw) || raw == "0") return;
+
+            // Check for groove counts (3 or 4), possibly with modifiers
+            if (raw.StartsWith("3", StringComparison.Ordinal))
+            {
+                grooveCount = 3;
+                var remainder = raw.Substring(1).Trim().TrimStart('*').Trim();
+                if (!string.IsNullOrEmpty(remainder))
+                    features = remainder;
+            }
+            else if (raw.StartsWith("4", StringComparison.Ordinal))
+            {
+                grooveCount = 4;
+                var remainder = raw.Substring(1).Trim().TrimStart('*', ',').Trim();
+                if (!string.IsNullOrEmpty(remainder))
+                    features = remainder;
+            }
+            else if (raw.StartsWith("6", StringComparison.Ordinal))
+            {
+                grooveCount = 6;
+            }
+            else
+            {
+                // Non-numeric: HT, MILL, CVD, GRIND, TAP, etc.
+                features = raw;
+            }
+        }
+
         // Helper: parse various date formats from Excel cells
         private static DateTime? ParseDate(XLCellValue value)
         {
@@ -637,6 +805,54 @@ namespace CncJobShop.Web.Services
                 catch { return null; }
             }
             return null;
+        }
+
+        private async Task LinkPrints(string printsFolder)
+        {
+            var pdfFiles = Directory.GetFiles(printsFolder, "*.pdf");
+            if (pdfFiles.Length == 0)
+            {
+                _log.Add("No PDF files found in Prints folder.");
+                return;
+            }
+
+            // Build a lookup of part numbers to MasterTool IDs
+            var tools = await _db.MasterTools
+                .Select(mt => new { mt.Id, mt.PartNumber })
+                .ToListAsync();
+            var toolLookup = tools.ToDictionary(
+                t => t.PartNumber.ToLowerInvariant(),
+                t => t.Id);
+
+            int linked = 0;
+            int notMatched = 0;
+
+            foreach (var pdfPath in pdfFiles)
+            {
+                var fileName = Path.GetFileNameWithoutExtension(pdfPath).ToLowerInvariant();
+
+                if (toolLookup.TryGetValue(fileName, out int masterToolId))
+                {
+                    var doc = new MasterToolDocument
+                    {
+                        MasterToolId = masterToolId,
+                        FileName = Path.GetFileName(pdfPath),
+                        FilePath = pdfPath,
+                        DocumentType = "Blueprint",
+                        Description = "Auto-linked from Prints folder",
+                        UploadDate = DateTime.UtcNow
+                    };
+                    _db.MasterToolDocuments.Add(doc);
+                    linked++;
+                }
+                else
+                {
+                    notMatched++;
+                }
+            }
+
+            await _db.SaveChangesAsync();
+            _log.Add($"Linked {linked} blueprint PDFs to master tools ({notMatched} PDFs did not match any part number).");
         }
 
         // Helper: map Excel WO status to domain status

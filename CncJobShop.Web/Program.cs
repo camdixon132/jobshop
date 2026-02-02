@@ -64,6 +64,28 @@ app.UseAntiforgery();
 app.MapRazorComponents<CncJobShop.Web.Components.App>()
     .AddInteractiveServerRenderMode();
 
+// Serve master tool documents by ID
+app.MapGet("/api/documents/{id:int}", async (int id, ApplicationDbContext db) =>
+{
+    var doc = await db.MasterToolDocuments.FindAsync(id);
+    if (doc == null || !File.Exists(doc.FilePath))
+        return Results.NotFound();
+
+    var contentType = Path.GetExtension(doc.FilePath).ToLowerInvariant() switch
+    {
+        ".pdf" => "application/pdf",
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".doc" => "application/msword",
+        ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".xls" => "application/vnd.ms-excel",
+        ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        _ => "application/octet-stream"
+    };
+
+    return Results.File(doc.FilePath, contentType, doc.FileName);
+});
+
 // Seed the database with sample data
 using (var scope = app.Services.CreateScope())
 {

@@ -41,7 +41,8 @@
                  Dense="true"
                  Hover="true"
                  Loading="@loading"
-                 ReadOnly="true">
+                 ReadOnly="true"
+                 RowClick="OnRowClick">
 
         <Columns>
             <TemplateColumn Title="" Sortable="false" Filterable="false">
@@ -213,6 +214,12 @@
     protected override void OnParametersSet()
     {
         FilterTools();
+    }
+
+    private void OnRowClick(DataGridRowClickEventArgs<Tool> args)
+    {
+        if (args.MouseEventArgs.Detail == 2)
+            OpenDrillDown(args.Item);
     }
 
     private void OpenDrillDown(Tool tool)
