@@ -298,6 +298,9 @@ namespace CncJobShop.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("InventoryLineId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Method")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -309,7 +312,7 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.Property<int>("Quantity")
                         .HasColumnType("integer");
 
-                    b.Property<int>("ReleaseLineItemId")
+                    b.Property<int?>("ReleaseLineItemId")
                         .HasColumnType("integer");
 
                     b.Property<DateTime>("StagedDate")
@@ -333,6 +336,8 @@ namespace CncJobShop.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("InventoryLineId");
+
                     b.HasIndex("ReleaseLineItemId");
 
                     b.HasIndex("Status");
@@ -342,6 +347,109 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.HasIndex("WorkOrderId");
 
                     b.ToTable("MilkRunItems");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.OutboundPurchaseOrder", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text");
+
+                    b.Property<byte[]>("PdfData")
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("PdfFileName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("PoNumber")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("VendorName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("VendorType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedDate");
+
+                    b.HasIndex("PoNumber")
+                        .IsUnique();
+
+                    b.HasIndex("Status");
+
+                    b.HasIndex("VendorType");
+
+                    b.ToTable("OutboundPurchaseOrders");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.OutboundPurchaseOrderLine", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("LineNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("OutboundPurchaseOrderId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ToolCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<int>("ToolId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("WorkOrderId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("WorkOrderNumber")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OutboundPurchaseOrderId");
+
+                    b.HasIndex("ToolId");
+
+                    b.HasIndex("WorkOrderId");
+
+                    b.ToTable("OutboundPurchaseOrderLines");
                 });
 
             modelBuilder.Entity("CncJobShop.Domain.Entities.PurchaseOrder", b =>
@@ -780,11 +888,15 @@ namespace CncJobShop.Infrastructure.Migrations
 
             modelBuilder.Entity("CncJobShop.Domain.Entities.MilkRunItem", b =>
                 {
+                    b.HasOne("CncJobShop.Domain.Entities.InventoryLine", "InventoryLine")
+                        .WithMany("MilkRunItems")
+                        .HasForeignKey("InventoryLineId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("CncJobShop.Domain.Entities.ReleaseLineItem", "ReleaseLineItem")
                         .WithMany("MilkRunItems")
                         .HasForeignKey("ReleaseLineItemId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.HasOne("CncJobShop.Domain.Entities.Tool", "Tool")
                         .WithMany()
@@ -797,7 +909,36 @@ namespace CncJobShop.Infrastructure.Migrations
                         .HasForeignKey("WorkOrderId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.Navigation("InventoryLine");
+
                     b.Navigation("ReleaseLineItem");
+
+                    b.Navigation("Tool");
+
+                    b.Navigation("WorkOrder");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.OutboundPurchaseOrderLine", b =>
+                {
+                    b.HasOne("CncJobShop.Domain.Entities.OutboundPurchaseOrder", "OutboundPurchaseOrder")
+                        .WithMany("Lines")
+                        .HasForeignKey("OutboundPurchaseOrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("CncJobShop.Domain.Entities.Tool", "Tool")
+                        .WithMany()
+                        .HasForeignKey("ToolId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("CncJobShop.Domain.Entities.WorkOrder", "WorkOrder")
+                        .WithMany("OutboundPoLines")
+                        .HasForeignKey("WorkOrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("OutboundPurchaseOrder");
 
                     b.Navigation("Tool");
 
@@ -884,6 +1025,8 @@ namespace CncJobShop.Infrastructure.Migrations
             modelBuilder.Entity("CncJobShop.Domain.Entities.InventoryLine", b =>
                 {
                     b.Navigation("Allocations");
+
+                    b.Navigation("MilkRunItems");
                 });
 
             modelBuilder.Entity("CncJobShop.Domain.Entities.MasterTool", b =>
@@ -891,6 +1034,11 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.Navigation("Documents");
 
                     b.Navigation("PriceBreaks");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.OutboundPurchaseOrder", b =>
+                {
+                    b.Navigation("Lines");
                 });
 
             modelBuilder.Entity("CncJobShop.Domain.Entities.PurchaseOrder", b =>
@@ -926,6 +1074,8 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.Navigation("Allocations");
 
                     b.Navigation("MilkRunItems");
+
+                    b.Navigation("OutboundPoLines");
 
                     b.Navigation("StageLogs");
 

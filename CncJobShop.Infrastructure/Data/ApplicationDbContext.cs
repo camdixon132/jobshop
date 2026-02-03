@@ -86,6 +86,9 @@ namespace CncJobShop.Infrastructure.Data
 
         public DbSet<MaterialType> MaterialTypes { get; set; } = null!;
 
+        public DbSet<OutboundPurchaseOrder> OutboundPurchaseOrders { get; set; } = null!;
+        public DbSet<OutboundPurchaseOrderLine> OutboundPurchaseOrderLines { get; set; } = null!;
+
         /// <summary>
         /// OnModelCreating - this is where we configure relationships, indexes, and constraints
         /// Think of this as defining the "rules" for how tables relate to each other
@@ -225,7 +228,8 @@ namespace CncJobShop.Infrastructure.Data
                 entity.HasOne(mr => mr.ReleaseLineItem)
                     .WithMany(rli => rli.MilkRunItems)
                     .HasForeignKey(mr => mr.ReleaseLineItemId)
-                    .OnDelete(DeleteBehavior.Cascade);
+                    .OnDelete(DeleteBehavior.SetNull)
+                    .IsRequired(false);
 
                 entity.HasOne(mr => mr.Tool)
                     .WithMany()
@@ -236,6 +240,12 @@ namespace CncJobShop.Infrastructure.Data
                     .WithMany(wo => wo.MilkRunItems)
                     .HasForeignKey(mr => mr.WorkOrderId)
                     .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired(false);
+
+                entity.HasOne(mr => mr.InventoryLine)
+                    .WithMany(il => il.MilkRunItems)
+                    .HasForeignKey(mr => mr.InventoryLineId)
+                    .OnDelete(DeleteBehavior.SetNull)
                     .IsRequired(false);
             });
 
@@ -284,6 +294,37 @@ namespace CncJobShop.Infrastructure.Data
             modelBuilder.Entity<MaterialType>(entity =>
             {
                 entity.HasIndex(m => m.Name).IsUnique();
+            });
+
+            // Configure OutboundPurchaseOrder entity
+            modelBuilder.Entity<OutboundPurchaseOrder>(entity =>
+            {
+                entity.HasIndex(po => po.PoNumber).IsUnique();
+                entity.HasIndex(po => po.Status);
+                entity.HasIndex(po => po.VendorType);
+                entity.HasIndex(po => po.CreatedDate);
+            });
+
+            // Configure OutboundPurchaseOrderLine entity
+            modelBuilder.Entity<OutboundPurchaseOrderLine>(entity =>
+            {
+                entity.HasIndex(l => l.OutboundPurchaseOrderId);
+                entity.HasIndex(l => l.WorkOrderId);
+
+                entity.HasOne(l => l.OutboundPurchaseOrder)
+                    .WithMany(po => po.Lines)
+                    .HasForeignKey(l => l.OutboundPurchaseOrderId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(l => l.WorkOrder)
+                    .WithMany(wo => wo.OutboundPoLines)
+                    .HasForeignKey(l => l.WorkOrderId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(l => l.Tool)
+                    .WithMany()
+                    .HasForeignKey(l => l.ToolId)
+                    .OnDelete(DeleteBehavior.Restrict);
             });
 
             // Configure WOFlowEvent entity

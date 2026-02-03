@@ -42,3 +42,12 @@ async function downloadBladesPo(workOrderIds) {
 async function downloadSbsmPo(workOrderIds) {
     await downloadPoPdf('/api/sbsm-po', 'SB PO.pdf', workOrderIds);
 }
+
+function downloadFromUrl(url, fallbackName) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fallbackName || '';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+}

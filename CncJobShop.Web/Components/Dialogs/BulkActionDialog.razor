@@ -72,7 +72,7 @@
     private string GetActionDescription() => ActionType switch
     {
         "Inventory" => "Post selected work orders to inventory. Adjust quantities as needed.",
-        "MilkRun" => "Queue allocated work orders to the Milk Run. Adjust quantities as needed.",
+        "MilkRun" => "Queue work orders to the Milk Run. Adjust quantities as needed.",
         "InventoryMilkRun" => "Queue allocated inventory to the Milk Run. Adjust quantities as needed.",
         "UPS_NDA" => "Ship selected work orders via UPS Next Day Air. Enter tracking number below.",
         _ => ""

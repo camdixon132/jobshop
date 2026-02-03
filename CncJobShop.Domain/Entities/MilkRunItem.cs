@@ -23,10 +23,10 @@ namespace CncJobShop.Domain.Entities
         public int Id { get; set; }
 
         /// <summary>
-        /// Foreign key to the ReleaseLineItem this staged item is for
+        /// Foreign key to the ReleaseLineItem this staged item is for.
+        /// Nullable for spot buy / prototype work orders that have no release.
         /// </summary>
-        [Required]
-        public int ReleaseLineItemId { get; set; }
+        public int? ReleaseLineItemId { get; set; }
 
         /// <summary>
         /// Work Order Number these parts came from
@@ -78,10 +78,10 @@ namespace CncJobShop.Domain.Entities
         // Navigation properties
 
         /// <summary>
-        /// The Release Line Item this staged item fulfills
+        /// The Release Line Item this staged item fulfills (null for spot buy/prototype)
         /// </summary>
         [ForeignKey("ReleaseLineItemId")]
-        public virtual ReleaseLineItem ReleaseLineItem { get; set; } = null!;
+        public virtual ReleaseLineItem? ReleaseLineItem { get; set; }
 
         /// <summary>
         /// The Tool being staged
@@ -99,6 +99,17 @@ namespace CncJobShop.Domain.Entities
         /// </summary>
         [ForeignKey("WorkOrderId")]
         public virtual WorkOrder? WorkOrder { get; set; }
+
+        /// <summary>
+        /// Foreign key to InventoryLine (nullable - only if sourced from inventory)
+        /// </summary>
+        public int? InventoryLineId { get; set; }
+
+        /// <summary>
+        /// The Inventory Line these parts came from (if from inventory)
+        /// </summary>
+        [ForeignKey("InventoryLineId")]
+        public virtual InventoryLine? InventoryLine { get; set; }
 
         /// <summary>
         /// Helper method to check if this is for Milk Run (vs UPS)

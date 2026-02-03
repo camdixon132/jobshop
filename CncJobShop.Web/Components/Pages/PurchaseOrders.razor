@@ -1,0 +1,237 @@
+@page "/purchase-orders"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject TabManager TabManager
+@inject IJSRuntime JSRuntime
+@rendermode InteractiveServer
+
+<PageTitle>Purchase Orders</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-2">Purchase Orders</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">Outbound vendor purchase orders (Blades Tool, SBSM).</MudText>
+
+<MudPaper Elevation="2" Class="pa-4">
+    <MudStack Row="true" Spacing="4" Class="mb-4">
+        <MudTextField T="string"
+                      Value="@searchString"
+                      Placeholder="Search POs..."
+                      Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search"
+                      IconSize="Size.Medium"
+                      Class="mt-0"
+                      Immediate="true"
+                      DebounceInterval="300"
+                      ValueChanged="@((string s) => { searchString = s; FilterPurchaseOrders(); })" />
+        <MudSelect T="string" Label="Vendor" Value="@vendorFilter" ValueChanged="@((string s) => { vendorFilter = s; FilterPurchaseOrders(); })" Style="width: 150px;">
+            <MudSelectItem Value="@("All")">All</MudSelectItem>
+            <MudSelectItem Value="@("Blades")">Blades</MudSelectItem>
+            <MudSelectItem Value="@("SBSM")">SBSM</MudSelectItem>
+        </MudSelect>
+        <MudSelect T="string" Label="Status" Value="@statusFilter" ValueChanged="@((string s) => { statusFilter = s; FilterPurchaseOrders(); })" Style="width: 150px;">
+            <MudSelectItem Value="@("All")">All</MudSelectItem>
+            <MudSelectItem Value="@("OPEN")">Open</MudSelectItem>
+            <MudSelectItem Value="@("RECEIVED")">Received</MudSelectItem>
+            <MudSelectItem Value="@("CANCELLED")">Cancelled</MudSelectItem>
+        </MudSelect>
+    </MudStack>
+
+    <MudDataGrid T="PoViewModel"
+                 Items="@filteredPos"
+                 Dense="true"
+                 Hover="true"
+                 Loading="@loading"
+                 RowsPerPage="50">
+        <Columns>
+            <TemplateColumn Title="PO #" SortBy="@(new Func<PoViewModel, object>(x => x.PoNumber))">
+                <CellTemplate>
+                    <MudLink Underline="Underline.Hover" Color="Color.Primary"
+                             Style="cursor:pointer"
+                             OnClick="@(() => OpenPoDrillDown(context.Item))">
+                        @context.Item.PoNumber
+                    </MudLink>
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Vendor" SortBy="@(new Func<PoViewModel, object>(x => x.VendorType))">
+                <CellTemplate>
+                    <MudChip T="string"
+                             Color="@(context.Item.VendorType == "Blades" ? Color.Primary : Color.Warning)"
+                             Size="Size.Small">
+                        @context.Item.VendorName
+                    </MudChip>
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Date" SortBy="@(new Func<PoViewModel, object>(x => x.CreatedDate))">
+                <CellTemplate>
+                    @context.Item.CreatedDate.ToLocalTime().ToString("yyyy-MM-dd")
+                </CellTemplate>
+            </TemplateColumn>
+            <PropertyColumn Property="x => x.LineCount" Title="Lines" />
+            <TemplateColumn Title="Status" SortBy="@(new Func<PoViewModel, object>(x => x.Status))">
+                <CellTemplate>
+                    <MudChip T="string"
+                             Color="@GetStatusColor(context.Item.Status)"
+                             Size="Size.Small">
+                        @context.Item.Status
+                    </MudChip>
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Actions" StickyRight="true">
+                <CellTemplate>
+                    <MudStack Row="true" Spacing="1">
+                        <MudIconButton Icon="@Icons.Material.Filled.PictureAsPdf"
+                                       Size="Size.Small"
+                                       Title="Download PDF"
+                                       OnClick="@(() => DownloadPdf(context.Item.Id))" />
+                        @if (context.Item.Status == "OPEN")
+                        {
+                            <MudIconButton Icon="@Icons.Material.Filled.Cancel"
+                                           Size="Size.Small"
+                                           Color="Color.Error"
+                                           Title="Cancel PO"
+                                           OnClick="@(() => CancelPo(context.Item))" />
+                        }
+                    </MudStack>
+                </CellTemplate>
+            </TemplateColumn>
+        </Columns>
+        <PagerContent>
+            <MudDataGridPager T="PoViewModel" />
+        </PagerContent>
+    </MudDataGrid>
+</MudPaper>
+
+@code {
+    private class PoViewModel
+    {
+        public int Id { get; set; }
+        public string PoNumber { get; set; } = "";
+        public string VendorType { get; set; } = "";
+        public string VendorName { get; set; } = "";
+        public DateTime CreatedDate { get; set; }
+        public string Status { get; set; } = "";
+        public int LineCount { get; set; }
+    }
+
+    private List<PoViewModel> allPos = new();
+    private List<PoViewModel> filteredPos = new();
+    private bool loading = true;
+    private string searchString = "";
+    private string vendorFilter = "All";
+    private string statusFilter = "All";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadPurchaseOrders();
+    }
+
+    private async Task LoadPurchaseOrders()
+    {
+        loading = true;
+        try
+        {
+            allPos = await DbContext.OutboundPurchaseOrders
+                .Include(po => po.Lines)
+                .OrderByDescending(po => po.CreatedDate)
+                .Select(po => new PoViewModel
+                {
+                    Id = po.Id,
+                    PoNumber = po.PoNumber,
+                    VendorType = po.VendorType,
+                    VendorName = po.VendorName,
+                    CreatedDate = po.CreatedDate,
+                    Status = po.Status,
+                    LineCount = po.Lines.Count
+                })
+                .ToListAsync();
+
+            FilterPurchaseOrders();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading purchase orders: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void FilterPurchaseOrders()
+    {
+        var result = allPos.AsEnumerable();
+
+        if (vendorFilter != "All")
+            result = result.Where(po => po.VendorType == vendorFilter);
+
+        if (statusFilter != "All")
+            result = result.Where(po => po.Status == statusFilter);
+
+        if (!string.IsNullOrWhiteSpace(searchString))
+        {
+            var search = searchString.ToLower();
+            result = result.Where(po =>
+                po.PoNumber.ToLower().Contains(search) ||
+                po.VendorName.ToLower().Contains(search));
+        }
+
+        filteredPos = result.ToList();
+    }
+
+    private Color GetStatusColor(string status) => status switch
+    {
+        "OPEN" => Color.Info,
+        "RECEIVED" => Color.Success,
+        "CANCELLED" => Color.Default,
+        _ => Color.Default
+    };
+
+    private void OpenPoDrillDown(PoViewModel po)
+    {
+        var parameters = new Dictionary<string, object>
+        {
+            ["OutboundPurchaseOrderId"] = po.Id
+        };
+        TabManager.OpenTab($"PO: {po.PoNumber}",
+            Icons.Material.Filled.Receipt,
+            typeof(Pages.OutboundPoDrillDown),
+            parameters,
+            singleton: false);
+    }
+
+    private async Task DownloadPdf(int poId)
+    {
+        await JSRuntime.InvokeVoidAsync("open", $"/api/outbound-po/{poId}/pdf");
+    }
+
+    private async Task CancelPo(PoViewModel poVm)
+    {
+        var confirm = await DialogService.ShowMessageBox(
+            "Cancel Purchase Order",
+            $"Cancel PO {poVm.PoNumber}? This cannot be undone.",
+            yesText: "Cancel PO", cancelText: "Keep");
+
+        if (confirm != true) return;
+
+        try
+        {
+            var po = await DbContext.OutboundPurchaseOrders.FindAsync(poVm.Id);
+            if (po != null)
+            {
+                po.Status = "CANCELLED";
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"PO {poVm.PoNumber} cancelled.", Severity.Success);
+                await LoadPurchaseOrders();
+            }
+        }
+        catch (Exception ex)
+        {
+            DbContext.ChangeTracker.Clear();
+            Snackbar.Add($"Error cancelling PO: {ex.Message}", Severity.Error);
+        }
+    }
+}

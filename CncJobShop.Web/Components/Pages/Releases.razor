@@ -159,7 +159,13 @@
                                         <MudIcon Icon="@(isExpanded ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)"
                                                  Size="Size.Small" />
                                     </td>
-                                    <td>@li.Tool.ToolCode</td>
+                                    <td @onclick:stopPropagation="true">
+                                        <MudLink Underline="Underline.Hover" Color="Color.Primary"
+                                                 Style="cursor:pointer"
+                                                 OnClick="@(() => OpenToolDrillDown(li.Tool))">
+                                            @li.Tool.ToolCode
+                                        </MudLink>
+                                    </td>
                                     <td>@li.Tool.Description</td>
                                     <td style="text-align:right">@li.QuantityOrdered</td>
                                     <td style="text-align:right">@li.QuantityShipped</td>
@@ -352,10 +358,11 @@
 
             // Pre-load milk run queued quantities per (ReleaseLineItemId, WorkOrderId)
             var milkRunItems = await DbContext.MilkRunItems
-                .Where(m => m.Status == "QUEUED" && lineItemIds.Contains(m.ReleaseLineItemId))
+                .Where(m => m.Status == "QUEUED" && m.ReleaseLineItemId.HasValue && lineItemIds.Contains(m.ReleaseLineItemId.Value))
                 .ToListAsync();
             milkRunQueuedQty = milkRunItems
-                .GroupBy(m => (m.ReleaseLineItemId, m.WorkOrderId))
+                .Where(m => m.ReleaseLineItemId.HasValue)
+                .GroupBy(m => (m.ReleaseLineItemId!.Value, m.WorkOrderId))
                 .ToDictionary(g => g.Key, g => g.Sum(m => m.Quantity));
 
             expandedLineItems.Clear();
@@ -605,5 +612,19 @@
                 Snackbar.Add($"Error updating release: {ex.Message}", Severity.Error);
             }
         }
+    }
+
+    private void OpenToolDrillDown(Tool? tool)
+    {
+        if (tool == null) return;
+        var parameters = new Dictionary<string, object>
+        {
+            ["ToolId"] = tool.Id
+        };
+        TabManager.OpenTab($"Drill Down: {tool.ToolCode}",
+            Icons.Material.Filled.ZoomIn,
+            typeof(Pages.KanbanDrillDown),
+            parameters,
+            singleton: false);
     }
 }

@@ -30,7 +30,9 @@
       "WebSearch",
       "Bash(copy:*)",
       "Bash(powershell -Command \"Get-Process -Name ''CncJobShop.Web'' -ErrorAction SilentlyContinue | Stop-Process -Force; Write-Output ''Done''\")",
-      "Bash(powershell:*)"
+      "Bash(powershell:*)",
+      "Bash(Select-String -Pattern \"error\" -NotMatch \"warning\")",
+      "Bash(Select-String -Pattern \"error|succeeded|failed\")"
     ]
   }
 }

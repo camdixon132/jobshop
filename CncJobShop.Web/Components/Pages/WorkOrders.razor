@@ -5,11 +5,13 @@
 @using CncJobShop.Web.Models
 @using Microsoft.EntityFrameworkCore
 @using MudBlazor
+@using CncJobShop.Web.Services
 @inject ApplicationDbContext DbContext
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
 @inject TabManager TabManager
 @inject IJSRuntime JSRuntime
+@inject IWebHostEnvironment Env
 @rendermode InteractiveServer
 
 <PageTitle>Work Orders</PageTitle>
@@ -120,7 +122,15 @@
             <SelectColumn T="WorkOrder" />
             <HierarchyColumn T="WorkOrder" />
             <PropertyColumn Property="x => x.WorkOrderNumber" Title="WO #" />
-            <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
+            <TemplateColumn Title="Tool" SortBy="@(new Func<WorkOrder, object>(x => x.Tool?.ToolCode ?? ""))">
+                <CellTemplate>
+                    <MudLink Underline="Underline.Hover" Color="Color.Primary"
+                             Style="cursor:pointer"
+                             OnClick="@(() => OpenToolDrillDown(context.Item.Tool))">
+                        @context.Item.Tool?.ToolCode
+                    </MudLink>
+                </CellTemplate>
+            </TemplateColumn>
             <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
             <PropertyColumn Property="x => x.QuantityPlanned" Title="Planned" />
             <TemplateColumn Title="Remaining" SortBy="@(new Func<WorkOrder, object>(x => x.QuantityRemaining))">
@@ -469,27 +479,147 @@
     {
         if (selectedWorkOrders.Count == 0) return;
 
-        // Check that at least one WO has a QbJobNumber
-        var qbNumbers = selectedWorkOrders
-            .Select(wo => wo.QbJobNumber)
-            .Where(q => !string.IsNullOrWhiteSpace(q))
-            .Distinct()
-            .ToList();
-
-        if (qbNumbers.Count == 0)
+        // Only ACTIVE WOs can be added to a PO
+        var nonActive = selectedWorkOrders.Where(wo => wo.Status != "ACTIVE").ToList();
+        if (nonActive.Count > 0)
         {
-            Snackbar.Add("Selected work orders have no QB Job Number set.", Severity.Warning);
+            Snackbar.Add("Only ACTIVE work orders can be added to a PO.", Severity.Warning);
             return;
         }
 
-        if (qbNumbers.Count > 1)
+        try
         {
-            Snackbar.Add("Selected work orders span multiple QB Job Numbers. Select WOs from a single job.", Severity.Warning);
-            return;
-        }
+            var ids = selectedWorkOrders.Select(wo => wo.Id).ToArray();
 
-        var ids = selectedWorkOrders.Select(wo => wo.Id).ToArray();
-        await JSRuntime.InvokeVoidAsync("downloadBladesPo", ids);
+            // Reload WOs from DB with Tool included, ordered by WO# ascending
+            var wos = await DbContext.WorkOrders
+                .Include(wo => wo.Tool)
+                .Where(wo => ids.Contains(wo.Id))
+                .OrderBy(wo => wo.WorkOrderNumber)
+                .ToListAsync();
+
+            if (wos.Count == 0) return;
+
+            var first = wos.First();
+
+            // Generate PO number: BPO-YYYYMMDD-N
+            var today = DateTime.UtcNow.ToString("yyyyMMdd");
+            var prefix = $"BPO-{today}-";
+            var existingCount = await DbContext.OutboundPurchaseOrders
+                .CountAsync(po => po.PoNumber.StartsWith(prefix));
+            var seq = existingCount + 1;
+            var poNumber = $"{prefix}{seq}";
+
+            // Batch lookup: ToolCode → MasterTool
+            var toolCodes = wos
+                .Where(wo => wo.Tool != null)
+                .Select(wo => wo.Tool.ToolCode.Trim())
+                .Distinct()
+                .ToList();
+
+            var allCandidates = await DbContext.MasterTools.ToListAsync();
+            var masterToolLookup = new Dictionary<string, MasterTool>(StringComparer.OrdinalIgnoreCase);
+            foreach (var tc in toolCodes)
+            {
+                var match = allCandidates.FirstOrDefault(mt =>
+                    mt.PartNumber.Trim().StartsWith(tc, StringComparison.OrdinalIgnoreCase));
+                if (match != null)
+                    masterToolLookup[tc] = match;
+            }
+
+            // Build PDF model
+            var model = new BladesPurchaseOrderModel
+            {
+                PoNumber = poNumber,
+                WoParent = first.WoParent ?? "",
+                Date = DateTime.Now,
+                Lines = wos.Select(wo =>
+                {
+                    var toolCode = wo.Tool?.ToolCode?.Trim() ?? "";
+                    masterToolLookup.TryGetValue(toolCode, out var mt);
+                    return new BladesPurchaseOrderLine
+                    {
+                        WorkOrderNumber = wo.WorkOrderNumber,
+                        Quantity = wo.QuantityPlanned,
+                        ToolCode = toolCode,
+                        DieType = mt?.DieType ?? "",
+                        SteamGrooveCount = mt?.SteamGrooveCount,
+                        Revision = mt?.Revision ?? ""
+                    };
+                }).ToList()
+            };
+
+            var logoPath = Path.Combine(Env.WebRootPath, "images", "bt-logo.jpeg");
+            var pdfBytes = BladesPurchaseOrderPdfService.GeneratePdf(model, logoPath);
+            var pdfFileName = $"{poNumber} Blades PO.pdf";
+
+            // Create OutboundPurchaseOrder record
+            var po = new OutboundPurchaseOrder
+            {
+                PoNumber = poNumber,
+                VendorType = "Blades",
+                VendorName = "Blades Tool",
+                CreatedDate = DateTime.UtcNow,
+                Status = "OPEN",
+                PdfData = pdfBytes,
+                PdfFileName = pdfFileName
+            };
+            DbContext.OutboundPurchaseOrders.Add(po);
+
+            // Create OutboundPurchaseOrderLine records
+            var lineNum = 1;
+            foreach (var wo in wos)
+            {
+                var toolCode = wo.Tool?.ToolCode?.Trim() ?? "";
+                masterToolLookup.TryGetValue(toolCode, out var mt);
+                var sgCount = mt?.SteamGrooveCount;
+                var desc = $"{toolCode} {mt?.DieType ?? ""}{(sgCount.HasValue ? $" SG: {sgCount}" : "")}".Trim();
+
+                po.Lines.Add(new OutboundPurchaseOrderLine
+                {
+                    WorkOrderId = wo.Id,
+                    WorkOrderNumber = wo.WorkOrderNumber,
+                    ToolId = wo.ToolId,
+                    ToolCode = toolCode,
+                    Quantity = wo.QuantityPlanned,
+                    Description = desc,
+                    LineNumber = lineNum++
+                });
+            }
+
+            // Update each WO stage and create stage log
+            var now = DateTime.UtcNow;
+            foreach (var wo in wos)
+            {
+                wo.Stage = "Soft Turning(Blades)";
+                wo.StageDate = now;
+                wo.StageNotes = $"Blades PO: {poNumber}";
+
+                DbContext.WorkOrderStageLogs.Add(new WorkOrderStageLog
+                {
+                    WorkOrderId = wo.Id,
+                    Stage = "Soft Turning(Blades)",
+                    Timestamp = now,
+                    Notes = $"Blades PO: {poNumber}"
+                });
+            }
+
+            await DbContext.SaveChangesAsync();
+
+            // Trigger download
+            await JSRuntime.InvokeVoidAsync("open", $"/api/outbound-po/{po.Id}/pdf");
+
+            Snackbar.Add($"Blades PO {poNumber} created with {wos.Count} line(s).", Severity.Success);
+            selectedWorkOrders.Clear();
+            await LoadWorkOrders();
+        }
+        catch (Exception ex)
+        {
+            DbContext.ChangeTracker.Clear();
+            var msg = ex.InnerException?.Message ?? ex.Message;
+            Snackbar.Add($"Error creating Blades PO: {msg}", Severity.Error);
+            await LoadWorkOrders();
+        }
     }
 
     // --- SBSM PO ---
@@ -498,26 +628,165 @@
     {
         if (selectedWorkOrders.Count == 0) return;
 
-        var qbNumbers = selectedWorkOrders
-            .Select(wo => wo.QbJobNumber)
-            .Where(q => !string.IsNullOrWhiteSpace(q))
-            .Distinct()
-            .ToList();
-
-        if (qbNumbers.Count == 0)
+        // Only ACTIVE WOs can be added to a PO
+        var nonActive = selectedWorkOrders.Where(wo => wo.Status != "ACTIVE").ToList();
+        if (nonActive.Count > 0)
         {
-            Snackbar.Add("Selected work orders have no QB Job Number set.", Severity.Warning);
+            Snackbar.Add("Only ACTIVE work orders can be added to a PO.", Severity.Warning);
             return;
         }
 
-        if (qbNumbers.Count > 1)
+        try
         {
-            Snackbar.Add("Selected work orders span multiple QB Job Numbers. Select WOs from a single job.", Severity.Warning);
-            return;
-        }
+            var ids = selectedWorkOrders.Select(wo => wo.Id).ToArray();
 
-        var ids = selectedWorkOrders.Select(wo => wo.Id).ToArray();
-        await JSRuntime.InvokeVoidAsync("downloadSbsmPo", ids);
+            // Reload WOs from DB with Tool included, ordered by WO# ascending
+            var wos = await DbContext.WorkOrders
+                .Include(wo => wo.Tool)
+                .Where(wo => ids.Contains(wo.Id))
+                .OrderBy(wo => wo.WorkOrderNumber)
+                .ToListAsync();
+
+            if (wos.Count == 0) return;
+
+            var first = wos.First();
+
+            // Generate PO number: SPO-YYYYMMDD-N
+            var today = DateTime.UtcNow.ToString("yyyyMMdd");
+            var prefix = $"SPO-{today}-";
+            var existingCount = await DbContext.OutboundPurchaseOrders
+                .CountAsync(po => po.PoNumber.StartsWith(prefix));
+            var seq = existingCount + 1;
+            var poNumber = $"{prefix}{seq}";
+
+            // WoParent processing for SBSM
+            var woParent = first.WoParent ?? "";
+            var woNumber = woParent.StartsWith("W", StringComparison.OrdinalIgnoreCase)
+                ? woParent.Substring(1) : woParent;
+
+            // Batch lookup: ToolCode → MasterTool
+            var toolCodes = wos
+                .Where(wo => wo.Tool != null)
+                .Select(wo => wo.Tool.ToolCode.Trim())
+                .Distinct()
+                .ToList();
+
+            var allCandidates = await DbContext.MasterTools.ToListAsync();
+            var masterToolLookup = new Dictionary<string, MasterTool>(StringComparer.OrdinalIgnoreCase);
+            foreach (var tc in toolCodes)
+            {
+                var match = allCandidates.FirstOrDefault(mt =>
+                    mt.PartNumber.Trim().StartsWith(tc, StringComparison.OrdinalIgnoreCase));
+                if (match != null)
+                    masterToolLookup[tc] = match;
+            }
+
+            // Build PDF model
+            var model = new SbsmOrderModel
+            {
+                PoNumber = poNumber,
+                WoNumber = woNumber,
+                Date = DateTime.Now,
+                DeliveryDate = wos.Where(wo => wo.DueDate.HasValue).Select(wo => wo.DueDate).FirstOrDefault(),
+                Lines = wos.Select(wo =>
+                {
+                    var toolCode = wo.Tool?.ToolCode?.Trim() ?? "";
+                    masterToolLookup.TryGetValue(toolCode, out var mt);
+
+                    var size = mt?.StockOd != null ? $"{FormatFraction(mt.StockOd.Value)}\" Dia." : "";
+                    var length = mt?.StockLength != null ? $"{FormatFraction(mt.StockLength.Value)}\"" : "";
+
+                    var woLine = wo.WorkOrderNumber;
+                    if (!string.IsNullOrEmpty(woParent) && woLine.StartsWith(woParent + "-", StringComparison.OrdinalIgnoreCase))
+                        woLine = woNumber + "-" + woLine.Substring(woParent.Length + 1);
+
+                    return new SbsmOrderLine
+                    {
+                        Pieces = wo.QuantityPlanned,
+                        WoLineNumber = woLine,
+                        Grade = mt?.MaterialType ?? "H13",
+                        Size = size,
+                        Length = length
+                    };
+                }).ToList()
+            };
+
+            var pdfBytes = SbsmOrderPdfService.GeneratePdf(model);
+            var pdfFileName = $"{poNumber} SBSM PO.pdf";
+
+            // Create OutboundPurchaseOrder record
+            var po = new OutboundPurchaseOrder
+            {
+                PoNumber = poNumber,
+                VendorType = "SBSM",
+                VendorName = "SBSM",
+                CreatedDate = DateTime.UtcNow,
+                Status = "OPEN",
+                PdfData = pdfBytes,
+                PdfFileName = pdfFileName
+            };
+            DbContext.OutboundPurchaseOrders.Add(po);
+
+            // Create OutboundPurchaseOrderLine records
+            var lineNum = 1;
+            foreach (var wo in wos)
+            {
+                var toolCode = wo.Tool?.ToolCode?.Trim() ?? "";
+                masterToolLookup.TryGetValue(toolCode, out var mt);
+                var desc = $"{toolCode} {mt?.MaterialType ?? "H13"}".Trim();
+
+                po.Lines.Add(new OutboundPurchaseOrderLine
+                {
+                    WorkOrderId = wo.Id,
+                    WorkOrderNumber = wo.WorkOrderNumber,
+                    ToolId = wo.ToolId,
+                    ToolCode = toolCode,
+                    Quantity = wo.QuantityPlanned,
+                    Description = desc,
+                    LineNumber = lineNum++
+                });
+            }
+
+            // Update each WO stage and create stage log
+            var now = DateTime.UtcNow;
+            foreach (var wo in wos)
+            {
+                wo.Stage = "Material Ordered";
+                wo.StageDate = now;
+                wo.StageNotes = $"SBSM PO: {poNumber}";
+
+                DbContext.WorkOrderStageLogs.Add(new WorkOrderStageLog
+                {
+                    WorkOrderId = wo.Id,
+                    Stage = "Material Ordered",
+                    Timestamp = now,
+                    Notes = $"SBSM PO: {poNumber}"
+                });
+            }
+
+            await DbContext.SaveChangesAsync();
+
+            // Trigger download
+            await JSRuntime.InvokeVoidAsync("open", $"/api/outbound-po/{po.Id}/pdf");
+
+            Snackbar.Add($"SBSM PO {poNumber} created with {wos.Count} line(s).", Severity.Success);
+            selectedWorkOrders.Clear();
+            await LoadWorkOrders();
+        }
+        catch (Exception ex)
+        {
+            DbContext.ChangeTracker.Clear();
+            var msg = ex.InnerException?.Message ?? ex.Message;
+            Snackbar.Add($"Error creating SBSM PO: {msg}", Severity.Error);
+            await LoadWorkOrders();
+        }
+    }
+
+    private static string FormatFraction(decimal value)
+    {
+        if (value == Math.Truncate(value))
+            return ((int)value).ToString();
+        return value.ToString("0.####");
     }
 
     // --- Bulk Actions ---
@@ -632,14 +901,15 @@
 
     private async Task BulkQueueToMilkRun()
     {
-        // For milk run, only WOs that have allocations can be queued
+        // Kanban WOs need allocations; Spot Buy / Prototype can queue directly
         var activeWos = selectedWorkOrders
-            .Where(wo => wo.Status == "ACTIVE" && wo.QuantityAllocated > 0)
+            .Where(wo => wo.Status == "ACTIVE" &&
+                (wo.QuantityAllocated > 0 || wo.OrderType == "Spot Buy" || wo.OrderType == "Prototype"))
             .ToList();
 
         if (activeWos.Count == 0)
         {
-            Snackbar.Add("No selected work orders have allocations to queue.", Severity.Warning);
+            Snackbar.Add("No selected work orders can be queued to milk run.", Severity.Warning);
             return;
         }
 
@@ -648,8 +918,12 @@
             WorkOrder = wo,
             DisplayLabel = wo.WorkOrderNumber,
             DisplayToolCode = wo.Tool?.ToolCode ?? "",
-            MaxQuantity = wo.QuantityAllocated,
-            Quantity = wo.QuantityAllocated
+            MaxQuantity = (wo.OrderType == "Spot Buy" || wo.OrderType == "Prototype")
+                ? wo.QuantityRemaining
+                : wo.QuantityAllocated,
+            Quantity = (wo.OrderType == "Spot Buy" || wo.OrderType == "Prototype")
+                ? wo.QuantityRemaining
+                : wo.QuantityAllocated
         }).ToList();
 
         var parameters = new DialogParameters
@@ -668,37 +942,60 @@
                 foreach (var line in confirmedLines)
                 {
                     var wo = line.WorkOrder;
+                    var isNonKanban = wo.OrderType == "Spot Buy" || wo.OrderType == "Prototype";
 
-                    // Find allocations for this WO
-                    var allocations = await DbContext.Allocations
-                        .Include(a => a.ReleaseLineItem)
-                        .Where(a => a.WorkOrderId == wo.Id && a.SourceType == "WIP")
-                        .ToListAsync();
-
-                    var qtyRemaining = line.Quantity;
-                    foreach (var alloc in allocations)
+                    if (isNonKanban)
                     {
-                        if (qtyRemaining <= 0) break;
-
-                        // Check if already queued for this allocation
+                        // Spot buy / prototype: queue directly without allocations
                         var alreadyQueued = await DbContext.MilkRunItems
-                            .AnyAsync(m => m.ReleaseLineItemId == alloc.ReleaseLineItemId
-                                && m.WorkOrderId == wo.Id && m.Status == "QUEUED");
-                        if (alreadyQueued) continue;
-
-                        var qtyToQueue = Math.Min(alloc.Quantity, qtyRemaining);
-                        DbContext.MilkRunItems.Add(new MilkRunItem
+                            .AnyAsync(m => m.WorkOrderId == wo.Id && m.Status == "QUEUED");
+                        if (!alreadyQueued)
                         {
-                            ReleaseLineItemId = alloc.ReleaseLineItemId,
-                            WorkOrderNumber = wo.WorkOrderNumber,
-                            WorkOrderId = wo.Id,
-                            ToolId = wo.ToolId,
-                            Quantity = qtyToQueue,
-                            Method = "MILK_RUN",
-                            Status = "QUEUED",
-                            StagedDate = DateTime.UtcNow
-                        });
-                        qtyRemaining -= qtyToQueue;
+                            DbContext.MilkRunItems.Add(new MilkRunItem
+                            {
+                                ReleaseLineItemId = null,
+                                WorkOrderNumber = wo.WorkOrderNumber,
+                                WorkOrderId = wo.Id,
+                                ToolId = wo.ToolId,
+                                Quantity = line.Quantity,
+                                Method = "MILK_RUN",
+                                Status = "QUEUED",
+                                StagedDate = DateTime.UtcNow
+                            });
+                        }
+                    }
+                    else
+                    {
+                        // Kanban WOs: queue per allocation
+                        var allocations = await DbContext.Allocations
+                            .Include(a => a.ReleaseLineItem)
+                            .Where(a => a.WorkOrderId == wo.Id && a.SourceType == "WIP")
+                            .ToListAsync();
+
+                        var qtyRemaining = line.Quantity;
+                        foreach (var alloc in allocations)
+                        {
+                            if (qtyRemaining <= 0) break;
+
+                            var allocAlreadyQueued = await DbContext.MilkRunItems
+                                .AnyAsync(m => m.ReleaseLineItemId == alloc.ReleaseLineItemId
+                                    && m.WorkOrderId == wo.Id && m.Status == "QUEUED");
+                            if (allocAlreadyQueued) continue;
+
+                            var qtyToQueue = Math.Min(alloc.Quantity, qtyRemaining);
+                            DbContext.MilkRunItems.Add(new MilkRunItem
+                            {
+                                ReleaseLineItemId = alloc.ReleaseLineItemId,
+                                WorkOrderNumber = wo.WorkOrderNumber,
+                                WorkOrderId = wo.Id,
+                                ToolId = wo.ToolId,
+                                Quantity = qtyToQueue,
+                                Method = "MILK_RUN",
+                                Status = "QUEUED",
+                                StagedDate = DateTime.UtcNow
+                            });
+                            qtyRemaining -= qtyToQueue;
+                        }
                     }
                 }
 
@@ -960,5 +1257,19 @@
             Snackbar.Add($"Error deleting work orders: {msg}", Severity.Error);
             await LoadWorkOrders();
         }
+    }
+
+    private void OpenToolDrillDown(Tool? tool)
+    {
+        if (tool == null) return;
+        var parameters = new Dictionary<string, object>
+        {
+            ["ToolId"] = tool.Id
+        };
+        TabManager.OpenTab($"Drill Down: {tool.ToolCode}",
+            Icons.Material.Filled.ZoomIn,
+            typeof(Pages.KanbanDrillDown),
+            parameters,
+            singleton: false);
     }
 }

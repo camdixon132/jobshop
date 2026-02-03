@@ -66,6 +66,11 @@ namespace CncJobShop.Domain.Entities
         /// </summary>
         public virtual ICollection<Allocation> Allocations { get; set; } = new List<Allocation>();
 
+        /// <summary>
+        /// Milk run items sourced from this inventory line
+        /// </summary>
+        public virtual ICollection<MilkRunItem> MilkRunItems { get; set; } = new List<MilkRunItem>();
+
         // Derived/Calculated Properties
         // These are calculated by the Engine, not stored in database
 
@@ -75,6 +80,13 @@ namespace CncJobShop.Domain.Entities
         /// </summary>
         [NotMapped]
         public int QuantityAllocated { get; set; }
+
+        /// <summary>
+        /// Quantity queued in milk run from this inventory line
+        /// NOT stored in database - calculated by Engine
+        /// </summary>
+        [NotMapped]
+        public int QuantityOnMilkRun { get; set; }
 
         /// <summary>
         /// Quantity available for new allocations

@@ -47,6 +47,12 @@
                 </button>
             </div>
             <div class="nav-item">
+                <button class="nav-link @(IsActive(typeof(Pages.PurchaseOrders)) ? "active" : "")"
+                        @onclick="@(() => OpenTab("Purchase Orders", Icons.Material.Filled.Receipt, typeof(Pages.PurchaseOrders)))">
+                    Purchase Orders
+                </button>
+            </div>
+            <div class="nav-item">
                 <button class="nav-link @(IsActive(typeof(Pages.MilkRun)) ? "active" : "")"
                         @onclick="@(() => OpenTab("Milk Run", Icons.Material.Filled.LocalShipping, typeof(Pages.MilkRun)))">
                     Milk Run

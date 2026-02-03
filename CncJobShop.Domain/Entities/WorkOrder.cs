@@ -161,6 +161,12 @@ namespace CncJobShop.Domain.Entities
         /// </summary>
         public virtual ICollection<WorkOrderStageLog> StageLogs { get; set; } = new List<WorkOrderStageLog>();
 
+        /// <summary>
+        /// Outbound purchase order lines referencing this work order
+        /// </summary>
+        public virtual ICollection<OutboundPurchaseOrderLine> OutboundPoLines { get; set; }
+            = new List<OutboundPurchaseOrderLine>();
+
         // Derived/Calculated Properties
         // These are calculated by the Engine based on WOFlowEvents and Allocations
         // NOT stored in database - marked as NotMapped

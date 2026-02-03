@@ -8,6 +8,7 @@
 @inject ApplicationDbContext DbContext
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
+@inject TabManager TabManager
 @rendermode InteractiveServer
 
 <PageTitle>Inventory</PageTitle>
@@ -25,6 +26,7 @@
                 <th>Description</th>
                 <th style="text-align:right">On Hand</th>
                 <th style="text-align:right">Allocated</th>
+                <th style="text-align:right">Milk Run</th>
                 <th style="text-align:right">Available</th>
             </tr>
         </thead>
@@ -36,6 +38,16 @@
                     <td>@summary.Description</td>
                     <td style="text-align:right">@summary.TotalOnHand</td>
                     <td style="text-align:right">@summary.TotalAllocated</td>
+                    <td style="text-align:right">
+                        @if (summary.TotalMilkRun > 0)
+                        {
+                            <MudChip T="string" Color="Color.Primary" Size="Size.Small">@summary.TotalMilkRun</MudChip>
+                        }
+                        else
+                        {
+                            <span>0</span>
+                        }
+                    </td>
                     <td style="text-align:right">
                         @if (summary.TotalAvailable <= 0)
                         {
@@ -50,7 +62,7 @@
             }
             @if (toolSummary.Count == 0 && !loading)
             {
-                <tr><td colspan="5" style="text-align:center">No inventory on hand</td></tr>
+                <tr><td colspan="6" style="text-align:center">No inventory on hand</td></tr>
             }
         </tbody>
     </MudSimpleTable>
@@ -103,13 +115,33 @@
                  @bind-SelectedItems="selectedInventory">
         <Columns>
             <SelectColumn T="InventoryLine" />
-            <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
+            <TemplateColumn Title="Tool" SortBy="@(new Func<InventoryLine, object>(x => x.Tool?.ToolCode ?? ""))">
+                <CellTemplate>
+                    <MudLink Underline="Underline.Hover" Color="Color.Primary"
+                             Style="cursor:pointer"
+                             OnClick="@(() => OpenToolDrillDown(context.Item.Tool))">
+                        @context.Item.Tool?.ToolCode
+                    </MudLink>
+                </CellTemplate>
+            </TemplateColumn>
             <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
             <PropertyColumn Property="x => x.SourceWorkOrderNumber" Title="Source WO" />
             <PropertyColumn Property="x => x.Quantity" Title="On Hand" />
             <TemplateColumn Title="Allocated" SortBy="@(new Func<InventoryLine, object>(x => x.QuantityAllocated))">
                 <CellTemplate>
                     @context.Item.QuantityAllocated
+                </CellTemplate>
+            </TemplateColumn>
+            <TemplateColumn Title="Milk Run" SortBy="@(new Func<InventoryLine, object>(x => x.QuantityOnMilkRun))">
+                <CellTemplate>
+                    @if (context.Item.QuantityOnMilkRun > 0)
+                    {
+                        <MudChip T="string" Color="Color.Primary" Size="Size.Small">@context.Item.QuantityOnMilkRun</MudChip>
+                    }
+                    else
+                    {
+                        <span>0</span>
+                    }
                 </CellTemplate>
             </TemplateColumn>
             <TemplateColumn Title="Available" SortBy="@(new Func<InventoryLine, object>(x => x.QuantityAvailable))">
@@ -160,6 +192,19 @@
 
             await KanbanCalculator.HydrateInventoryLines(DbContext, inventoryLines);
 
+            // Hydrate milk run quantities per inventory line
+            var invIds = inventoryLines.Select(il => il.Id).ToList();
+            var milkRunByInv = await DbContext.MilkRunItems
+                .Where(m => m.Status == "QUEUED" && m.InventoryLineId.HasValue && invIds.Contains(m.InventoryLineId.Value))
+                .GroupBy(m => m.InventoryLineId!.Value)
+                .Select(g => new { InventoryLineId = g.Key, Total = g.Sum(m => m.Quantity) })
+                .ToDictionaryAsync(x => x.InventoryLineId, x => x.Total);
+
+            foreach (var il in inventoryLines)
+            {
+                il.QuantityOnMilkRun = milkRunByInv.GetValueOrDefault(il.Id);
+            }
+
             toolSummary = inventoryLines
                 .GroupBy(il => new { il.Tool.ToolCode, il.Tool.Description })
                 .Select(g => new ToolInventorySummary
@@ -168,6 +213,7 @@
                     Description = g.Key.Description,
                     TotalOnHand = g.Sum(x => x.Quantity),
                     TotalAllocated = g.Sum(x => x.QuantityAllocated),
+                    TotalMilkRun = g.Sum(x => x.QuantityOnMilkRun),
                     TotalAvailable = g.Sum(x => x.QuantityAvailable)
                 })
                 .OrderBy(s => s.ToolCode)
@@ -241,26 +287,72 @@
 
     private async Task BulkQueueToMilkRun()
     {
-        // Only inventory lines that have allocations can be queued
-        var eligibleLines = selectedInventory
-            .Where(il => il.QuantityAllocated > 0)
-            .ToList();
+        var allocatedLines = selectedInventory.Where(il => il.QuantityAllocated > 0).ToList();
+        var unallocatedLines = selectedInventory.Where(il => il.QuantityAllocated <= 0).ToList();
 
-        if (eligibleLines.Count == 0)
+        // If nothing is allocated, ask about manual override
+        if (allocatedLines.Count == 0 && unallocatedLines.Count > 0)
         {
-            Snackbar.Add("No selected inventory lines have allocations to queue.", Severity.Warning);
+            var confirm = await DialogService.ShowMessageBox(
+                "No Allocations Found",
+                $"The selected inventory line(s) have no allocations to queue. Would you like to manually override and queue them to the milk run anyway?",
+                yesText: "Manual Override", cancelText: "Cancel");
+            if (confirm != true) return;
+
+            // Build lines from unallocated inventory using available qty
+            var lines = unallocatedLines.Select(il => new BulkActionLine
+            {
+                InventoryLine = il,
+                DisplayLabel = il.SourceWorkOrderNumber,
+                DisplayToolCode = il.Tool?.ToolCode ?? "",
+                MaxQuantity = il.Quantity,
+                Quantity = il.Quantity
+            }).ToList();
+
+            await ShowBulkDialogAndQueue(lines, isManualOverride: true);
             return;
         }
 
-        var lines = eligibleLines.Select(il => new BulkActionLine
+        // If some are allocated and some aren't, warn about unallocated
+        if (unallocatedLines.Count > 0)
         {
-            InventoryLine = il,
-            DisplayLabel = il.SourceWorkOrderNumber,
-            DisplayToolCode = il.Tool?.ToolCode ?? "",
-            MaxQuantity = il.QuantityAllocated,
-            Quantity = il.QuantityAllocated
-        }).ToList();
+            var confirm = await DialogService.ShowMessageBox(
+                "Some Lines Have No Allocations",
+                $"{unallocatedLines.Count} line(s) have no allocations and will be queued as a manual override. Continue?",
+                yesText: "Continue", cancelText: "Cancel");
+            if (confirm != true) return;
+        }
 
+        // Build lines: allocated use QuantityAllocated, unallocated use full Quantity
+        var bulkLines = new List<BulkActionLine>();
+        foreach (var il in allocatedLines)
+        {
+            bulkLines.Add(new BulkActionLine
+            {
+                InventoryLine = il,
+                DisplayLabel = il.SourceWorkOrderNumber,
+                DisplayToolCode = il.Tool?.ToolCode ?? "",
+                MaxQuantity = il.QuantityAllocated,
+                Quantity = il.QuantityAllocated
+            });
+        }
+        foreach (var il in unallocatedLines)
+        {
+            bulkLines.Add(new BulkActionLine
+            {
+                InventoryLine = il,
+                DisplayLabel = il.SourceWorkOrderNumber,
+                DisplayToolCode = il.Tool?.ToolCode ?? "",
+                MaxQuantity = il.Quantity,
+                Quantity = il.Quantity
+            });
+        }
+
+        await ShowBulkDialogAndQueue(bulkLines, isManualOverride: unallocatedLines.Count > 0);
+    }
+
+    private async Task ShowBulkDialogAndQueue(List<BulkActionLine> lines, bool isManualOverride)
+    {
         var parameters = new DialogParameters
         {
             ["Lines"] = lines,
@@ -278,38 +370,57 @@
                 {
                     var inv = line.InventoryLine!;
 
-                    // Find INVENTORY allocations for this inventory line
-                    var allocations = await DbContext.Allocations
-                        .Include(a => a.ReleaseLineItem)
-                        .Where(a => a.InventoryLineId == inv.Id && a.SourceType == "INVENTORY")
-                        .ToListAsync();
-
-                    var qtyRemaining = line.Quantity;
-                    foreach (var alloc in allocations)
+                    if (inv.QuantityAllocated > 0)
                     {
-                        if (qtyRemaining <= 0) break;
+                        // Has allocations: queue per allocation
+                        var allocations = await DbContext.Allocations
+                            .Include(a => a.ReleaseLineItem)
+                            .Where(a => a.InventoryLineId == inv.Id && a.SourceType == "INVENTORY")
+                            .ToListAsync();
 
-                        // Check if already queued for this allocation from this inventory
-                        var alreadyQueued = await DbContext.MilkRunItems
-                            .AnyAsync(m => m.ReleaseLineItemId == alloc.ReleaseLineItemId
-                                && m.ToolId == inv.ToolId
-                                && m.WorkOrderNumber == "INV"
-                                && m.Status == "QUEUED");
-                        if (alreadyQueued) continue;
+                        var qtyRemaining = line.Quantity;
+                        foreach (var alloc in allocations)
+                        {
+                            if (qtyRemaining <= 0) break;
 
-                        var qtyToQueue = Math.Min(alloc.Quantity, qtyRemaining);
+                            var alreadyQueued = await DbContext.MilkRunItems
+                                .AnyAsync(m => m.ReleaseLineItemId == alloc.ReleaseLineItemId
+                                    && m.InventoryLineId == inv.Id
+                                    && m.Status == "QUEUED");
+                            if (alreadyQueued) continue;
+
+                            var qtyToQueue = Math.Min(alloc.Quantity, qtyRemaining);
+                            DbContext.MilkRunItems.Add(new MilkRunItem
+                            {
+                                ReleaseLineItemId = alloc.ReleaseLineItemId,
+                                WorkOrderNumber = "INV",
+                                WorkOrderId = null,
+                                InventoryLineId = inv.Id,
+                                ToolId = inv.ToolId,
+                                Quantity = qtyToQueue,
+                                Method = "MILK_RUN",
+                                Status = "QUEUED",
+                                StagedDate = DateTime.UtcNow
+                            });
+                            qtyRemaining -= qtyToQueue;
+                        }
+                    }
+                    else
+                    {
+                        // No allocations: manual override — queue directly
                         DbContext.MilkRunItems.Add(new MilkRunItem
                         {
-                            ReleaseLineItemId = alloc.ReleaseLineItemId,
+                            ReleaseLineItemId = null,
                             WorkOrderNumber = "INV",
                             WorkOrderId = null,
+                            InventoryLineId = inv.Id,
                             ToolId = inv.ToolId,
-                            Quantity = qtyToQueue,
+                            Quantity = line.Quantity,
                             Method = "MILK_RUN",
                             Status = "QUEUED",
-                            StagedDate = DateTime.UtcNow
+                            StagedDate = DateTime.UtcNow,
+                            Notes = "Manual override — no allocation"
                         });
-                        qtyRemaining -= qtyToQueue;
                     }
                 }
 
@@ -362,12 +473,27 @@
         }
     }
 
+    private void OpenToolDrillDown(Tool? tool)
+    {
+        if (tool == null) return;
+        var parameters = new Dictionary<string, object>
+        {
+            ["ToolId"] = tool.Id
+        };
+        TabManager.OpenTab($"Drill Down: {tool.ToolCode}",
+            Icons.Material.Filled.ZoomIn,
+            typeof(Pages.KanbanDrillDown),
+            parameters,
+            singleton: false);
+    }
+
     private class ToolInventorySummary
     {
         public string ToolCode { get; set; } = "";
         public string Description { get; set; } = "";
         public int TotalOnHand { get; set; }
         public int TotalAllocated { get; set; }
+        public int TotalMilkRun { get; set; }
         public int TotalAvailable { get; set; }
     }
 }

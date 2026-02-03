@@ -1,0 +1,265 @@
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject TabManager TabManager
+@inject IJSRuntime JSRuntime
+@rendermode InteractiveServer
+
+@if (loading)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (po == null)
+{
+    <MudAlert Severity="Severity.Error">Purchase Order not found.</MudAlert>
+}
+else
+{
+    <MudCard Elevation="2" Class="mb-4">
+        <MudCardContent>
+            <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center">
+                <MudStack>
+                    <MudText Typo="Typo.h5">@po.PoNumber</MudText>
+                    <MudStack Row="true" Spacing="4">
+                        <MudChip T="string"
+                                 Color="@(po.VendorType == "Blades" ? Color.Primary : Color.Warning)"
+                                 Size="Size.Small">
+                            @po.VendorName
+                        </MudChip>
+                        <MudText Typo="Typo.body2">@po.CreatedDate.ToLocalTime().ToString("yyyy-MM-dd h:mm tt")</MudText>
+                        <MudChip T="string"
+                                 Color="@GetStatusColor(po.Status)"
+                                 Size="Size.Small">
+                            @po.Status
+                        </MudChip>
+                    </MudStack>
+                </MudStack>
+                <MudStack Row="true" Spacing="2">
+                    <MudButton Variant="Variant.Outlined"
+                               Color="Color.Primary"
+                               StartIcon="@Icons.Material.Filled.PictureAsPdf"
+                               OnClick="DownloadPdf">
+                        Download PDF
+                    </MudButton>
+                    @if (po.Status == "OPEN")
+                    {
+                        <MudButton Variant="Variant.Filled"
+                                   Color="Color.Success"
+                                   StartIcon="@Icons.Material.Filled.CheckCircle"
+                                   OnClick="MarkAsReceived">
+                            Mark as Received
+                        </MudButton>
+                        <MudButton Variant="Variant.Outlined"
+                                   Color="Color.Error"
+                                   StartIcon="@Icons.Material.Filled.Cancel"
+                                   OnClick="CancelPo">
+                            Cancel PO
+                        </MudButton>
+                    }
+                </MudStack>
+            </MudStack>
+        </MudCardContent>
+    </MudCard>
+
+    <MudText Typo="Typo.h6" Class="mb-2">Line Items</MudText>
+    <MudSimpleTable Dense="true" Hover="true" Bordered="true" Class="mb-4">
+        <thead>
+            <tr>
+                <th>#</th>
+                <th>WO #</th>
+                <th>Tool Code</th>
+                <th style="text-align:right">Qty</th>
+                <th>Description</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var line in po.Lines.OrderBy(l => l.LineNumber))
+            {
+                <tr>
+                    <td>@line.LineNumber</td>
+                    <td>
+                        <MudLink Underline="Underline.Hover" Color="Color.Primary"
+                                 Style="cursor:pointer"
+                                 OnClick="@(() => OpenToolDrillDown(line))">
+                            @line.WorkOrderNumber
+                        </MudLink>
+                    </td>
+                    <td>@line.ToolCode</td>
+                    <td style="text-align:right">@line.Quantity</td>
+                    <td>@line.Description</td>
+                </tr>
+            }
+        </tbody>
+    </MudSimpleTable>
+
+    @if (stageLogs.Count > 0)
+    {
+        <MudText Typo="Typo.h6" Class="mb-2">Related Stage History</MudText>
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+            <thead>
+                <tr>
+                    <th>WO #</th>
+                    <th>Stage</th>
+                    <th>Date/Time</th>
+                    <th>Notes</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var log in stageLogs)
+                {
+                    <tr>
+                        <td>@log.WorkOrder?.WorkOrderNumber</td>
+                        <td>
+                            <MudChip T="string" Size="Size.Small" Color="@GetStageColor(log.Stage)">@log.Stage</MudChip>
+                        </td>
+                        <td>@log.Timestamp.ToLocalTime().ToString("yyyy-MM-dd h:mm tt")</td>
+                        <td>@log.Notes</td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+}
+
+@code {
+    [Parameter]
+    public int OutboundPurchaseOrderId { get; set; }
+
+    private OutboundPurchaseOrder? po;
+    private List<WorkOrderStageLog> stageLogs = new();
+    private bool loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task LoadData()
+    {
+        loading = true;
+        try
+        {
+            po = await DbContext.OutboundPurchaseOrders
+                .Include(p => p.Lines)
+                    .ThenInclude(l => l.WorkOrder)
+                        .ThenInclude(wo => wo.Tool)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(p => p.Id == OutboundPurchaseOrderId);
+
+            if (po != null)
+            {
+                var woIds = po.Lines.Select(l => l.WorkOrderId).ToList();
+                stageLogs = await DbContext.WorkOrderStageLogs
+                    .Include(sl => sl.WorkOrder)
+                    .Where(sl => woIds.Contains(sl.WorkOrderId))
+                    .OrderByDescending(sl => sl.Timestamp)
+                    .ToListAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading PO: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task MarkAsReceived()
+    {
+        if (po == null) return;
+
+        var confirm = await DialogService.ShowMessageBox(
+            "Mark as Received",
+            $"Mark PO {po.PoNumber} as received?",
+            yesText: "Mark Received", cancelText: "Cancel");
+
+        if (confirm != true) return;
+
+        try
+        {
+            po.Status = "RECEIVED";
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"PO {po.PoNumber} marked as received.", Severity.Success);
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            DbContext.ChangeTracker.Clear();
+            Snackbar.Add($"Error: {ex.Message}", Severity.Error);
+            await LoadData();
+        }
+    }
+
+    private async Task CancelPo()
+    {
+        if (po == null) return;
+
+        var confirm = await DialogService.ShowMessageBox(
+            "Cancel Purchase Order",
+            $"Cancel PO {po.PoNumber}? This cannot be undone.",
+            yesText: "Cancel PO", cancelText: "Keep");
+
+        if (confirm != true) return;
+
+        try
+        {
+            po.Status = "CANCELLED";
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"PO {po.PoNumber} cancelled.", Severity.Success);
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            DbContext.ChangeTracker.Clear();
+            Snackbar.Add($"Error: {ex.Message}", Severity.Error);
+            await LoadData();
+        }
+    }
+
+    private async Task DownloadPdf()
+    {
+        if (po == null) return;
+        await JSRuntime.InvokeVoidAsync("open", $"/api/outbound-po/{po.Id}/pdf");
+    }
+
+    private void OpenToolDrillDown(OutboundPurchaseOrderLine line)
+    {
+        var parameters = new Dictionary<string, object>
+        {
+            ["ToolId"] = line.ToolId
+        };
+        TabManager.OpenTab($"Drill Down: {line.ToolCode}",
+            Icons.Material.Filled.ZoomIn,
+            typeof(Pages.KanbanDrillDown),
+            parameters,
+            singleton: false);
+    }
+
+    private Color GetStatusColor(string status) => status switch
+    {
+        "OPEN" => Color.Info,
+        "RECEIVED" => Color.Success,
+        "CANCELLED" => Color.Default,
+        _ => Color.Default
+    };
+
+    private Color GetStageColor(string stage) => stage switch
+    {
+        "Material Needed" => Color.Error,
+        "Material Ordered" => Color.Warning,
+        "Material Received" => Color.Info,
+        "Soft Turning(In House)" => Color.Primary,
+        "Soft Turning(Blades)" => Color.Primary,
+        "Heat Treat" => Color.Secondary,
+        "Hard Turning" => Color.Tertiary,
+        "Finishing" => Color.Dark,
+        "Done" => Color.Success,
+        _ => Color.Default
+    };
+}

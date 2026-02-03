@@ -64,7 +64,22 @@
                  RowsPerPage="100">
         <Columns>
             <SelectColumn T="MilkRunItem" />
-            <PropertyColumn Property="x => x.ReleaseLineItem.Release.ReleaseNumber" Title="Release #" />
+            <TemplateColumn Title="Release #" SortBy="@(new Func<MilkRunItem, object>(x => x.ReleaseLineItem?.Release?.ReleaseNumber ?? ""))">
+                <CellTemplate>
+                    @if (context.Item.ReleaseLineItemId.HasValue)
+                    {
+                        @(context.Item.ReleaseLineItem?.Release?.ReleaseNumber ?? "—")
+                    }
+                    else if (!string.IsNullOrEmpty(context.Item.Notes) && context.Item.Notes.Contains("Manual override"))
+                    {
+                        <MudChip T="string" Color="Color.Warning" Size="Size.Small">Manual Override</MudChip>
+                    }
+                    else
+                    {
+                        <span>—</span>
+                    }
+                </CellTemplate>
+            </TemplateColumn>
             <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
             <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
             <PropertyColumn Property="x => x.WorkOrderNumber" Title="Source" />
@@ -218,8 +233,10 @@
                     if (wo != null && wo.Status == "ACTIVE")
                     {
                         await KanbanCalculator.HydrateWorkOrders(DbContext, new[] { wo });
-                        // After this ship event is saved, the WO's remaining will drop by item.Quantity
-                        if (wo.QuantityRemaining - item.Quantity <= 0)
+                        // QuantityRemaining already accounts for milk run items (subtracted as QuantityOnMilkRun).
+                        // The item being shipped is still QUEUED in DB at this point, so it's already
+                        // reflected in the remaining calculation. Don't subtract item.Quantity again.
+                        if (wo.QuantityRemaining <= 0)
                         {
                             wo.Status = "COMPLETED";
                             wo.DoneDisposition = "Shipped";
@@ -316,20 +333,15 @@
             }
 
             // Check if any affected WOs are fully consumed
-            // Group shipped quantities by WorkOrderId
-            var shippedByWo = queuedItems
-                .Where(i => i.WorkOrderId.HasValue)
-                .GroupBy(i => i.WorkOrderId!.Value)
-                .ToDictionary(g => g.Key, g => g.Sum(i => i.Quantity));
-
             foreach (var woId in affectedWorkOrderIds)
             {
                 var wo = await DbContext.WorkOrders.FindAsync(woId);
                 if (wo != null && wo.Status == "ACTIVE")
                 {
                     await KanbanCalculator.HydrateWorkOrders(DbContext, new[] { wo });
-                    var shippedQty = shippedByWo.GetValueOrDefault(woId, 0);
-                    if (wo.QuantityRemaining - shippedQty <= 0)
+                    // QuantityRemaining already accounts for all milk run items (still QUEUED in DB).
+                    // Don't subtract shipped quantities again — they're already reflected.
+                    if (wo.QuantityRemaining <= 0)
                     {
                         wo.Status = "COMPLETED";
                         wo.DoneDisposition = "Shipped";

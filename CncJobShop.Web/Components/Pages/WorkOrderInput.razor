@@ -435,13 +435,14 @@
 
             if (tool == null)
             {
-                // Auto-create Tool from MasterTool
+                // Auto-create Tool from MasterTool — mark inactive so it
+                // doesn't appear in the Kanban Master (Spot Buy / Prototype only)
                 tool = new Tool
                 {
                     ToolCode = mt.PartNumber,
                     Description = mt.DieType ?? mt.PartNumber,
                     MinStockPolicy = "ORDER",
-                    IsActive = true,
+                    IsActive = false,
                     CreatedDate = DateTime.UtcNow
                 };
                 DbContext.Tools.Add(tool);
@@ -494,10 +495,17 @@
             // For non-Kanban, the WoParent is the QB Job Number
             var effectiveParent = IsNonKanban ? qbJobNumber : woParent;
 
+            // Find the max existing line number for this parent to avoid duplicates
+            var existingLineNums = await DbContext.WorkOrders
+                .Where(wo => wo.WoParent == effectiveParent)
+                .Select(wo => wo.LineNumber)
+                .ToListAsync();
+            var maxExistingLine = existingLineNums.Count > 0 ? existingLineNums.Max() : 0;
+
             for (int i = 0; i < toolLines.Count; i++)
             {
                 var line = toolLines[i];
-                var lineNum = i + 1;
+                var lineNum = maxExistingLine + i + 1;
                 var woNumber = $"{effectiveParent}-{lineNum}";
 
                 var wo = new WorkOrder
@@ -535,8 +543,10 @@
         }
         catch (Exception ex)
         {
+            DbContext.ChangeTracker.Clear();
             var msg = ex.InnerException?.Message ?? ex.Message;
             Snackbar.Add($"Error creating work orders: {msg}", Severity.Error);
+            await LoadReferenceData();
         }
         finally
         {

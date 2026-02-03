@@ -238,6 +238,15 @@ app.MapPost("/api/sbsm-po", async (int[] workOrderIds, ApplicationDbContext db) 
     return Results.File(pdfBytes, "application/pdf", fileName);
 });
 
+// Download PDF for a persisted outbound purchase order
+app.MapGet("/api/outbound-po/{id:int}/pdf", async (int id, ApplicationDbContext db) =>
+{
+    var po = await db.OutboundPurchaseOrders.FindAsync(id);
+    if (po == null || po.PdfData == null || po.PdfData.Length == 0)
+        return Results.NotFound("PO not found or has no PDF.");
+    return Results.File(po.PdfData, "application/pdf", po.PdfFileName);
+});
+
 // Helper: format decimal as clean fraction-friendly string (e.g. 4.5, 8.5, 5.25)
 static string FormatFraction(decimal value)
 {

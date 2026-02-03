@@ -44,8 +44,8 @@ namespace CncJobShop.Web.Helpers
 
             // Staged: from MilkRunItems where Status="QUEUED" grouped by ReleaseLineItemId
             var staged = await db.MilkRunItems
-                .Where(m => m.Status == "QUEUED" && lineItemIds.Contains(m.ReleaseLineItemId))
-                .GroupBy(m => m.ReleaseLineItemId)
+                .Where(m => m.Status == "QUEUED" && m.ReleaseLineItemId.HasValue && lineItemIds.Contains(m.ReleaseLineItemId.Value))
+                .GroupBy(m => m.ReleaseLineItemId!.Value)
                 .Select(g => new { ReleaseLineItemId = g.Key, Total = g.Sum(m => m.Quantity) })
                 .ToDictionaryAsync(x => x.ReleaseLineItemId, x => x.Total);
 
