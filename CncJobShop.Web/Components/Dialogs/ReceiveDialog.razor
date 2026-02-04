@@ -1,0 +1,317 @@
+@using MudBlazor
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@inject ApplicationDbContext DbContext
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <DialogContent>
+        <MudForm @ref="form">
+            <MudGrid>
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="int?"
+                               Value="@selectedVendorId"
+                               ValueChanged="OnVendorChanged"
+                               Label="Vendor"
+                               Required="true"
+                               RequiredError="Vendor is required"
+                               Variant="Variant.Outlined">
+                        @foreach (var vendor in vendors)
+                        {
+                            <MudSelectItem T="int?" Value="@((int?)vendor.Id)">@vendor.Name</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudText Typo="Typo.body2" Class="mt-3">
+                        @if (selectedVendor != null)
+                        {
+                            <span>Stage on receive: <strong>@(selectedVendor.ReceivedStage ?? "None")</strong></span>
+                        }
+                    </MudText>
+                </MudItem>
+
+                <MudItem xs="12">
+                    <MudDivider Class="my-2" />
+                    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.h6">Receipt Lines</MudText>
+                        <MudButton Variant="Variant.Outlined"
+                                   Color="Color.Primary"
+                                   StartIcon="@Icons.Material.Filled.Add"
+                                   Size="Size.Small"
+                                   OnClick="AddLine"
+                                   Disabled="@(selectedVendorId == null)">
+                            Add Line
+                        </MudButton>
+                    </MudStack>
+                </MudItem>
+
+                @for (int i = 0; i < receiptLines.Count; i++)
+                {
+                    var index = i;
+                    var line = receiptLines[index];
+                    <MudItem xs="12" sm="7">
+                        <MudAutocomplete T="UnreceivedLine"
+                                         Value="@line.SelectedLine"
+                                         SearchFunc="@((string val, CancellationToken ct) => SearchUnreceivedLines(val, ct))"
+                                         ToStringFunc="@(l => l == null ? "" : $"{l.WorkOrderNumber} — {l.ToolCode} ({l.PoNumber})")"
+                                         ValueChanged="@((UnreceivedLine l) => OnLineSelected(index, l))"
+                                         Label="ITEM/Part #"
+                                         Variant="Variant.Outlined"
+                                         Clearable="true"
+                                         ResetValueOnEmptyText="true"
+                                         CoerceText="false"
+                                         CoerceValue="false" />
+                    </MudItem>
+                    <MudItem xs="12" sm="3">
+                        <MudNumericField T="int"
+                                         @bind-Value="line.Quantity"
+                                         Label="Qty"
+                                         Variant="Variant.Outlined"
+                                         Min="1" />
+                    </MudItem>
+                    <MudItem xs="12" sm="2" Class="d-flex align-center">
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                       Color="Color.Error"
+                                       OnClick="@(() => RemoveLine(index))" />
+                    </MudItem>
+                }
+
+                @if (receiptLines.Count == 0 && selectedVendorId != null)
+                {
+                    <MudItem xs="12">
+                        <MudAlert Severity="Severity.Info" Dense="true">
+                            Click "Add Line" and search by WO # or Tool Code to add items to receive.
+                        </MudAlert>
+                    </MudItem>
+                }
+                else if (selectedVendorId == null)
+                {
+                    <MudItem xs="12">
+                        <MudAlert Severity="Severity.Info" Dense="true">
+                            Select a vendor to begin receiving.
+                        </MudAlert>
+                    </MudItem>
+                }
+            </MudGrid>
+        </MudForm>
+    </DialogContent>
+
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Success"
+                   Variant="Variant.Filled"
+                   StartIcon="@Icons.Material.Filled.MoveToInbox"
+                   OnClick="PostReceipt"
+                   Disabled="@(!CanPost)">
+            Post Receipt
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    IMudDialogInstance MudDialog { get; set; } = null!;
+
+    private MudForm form = null!;
+    private List<Vendor> vendors = new();
+    private int? selectedVendorId;
+    private Vendor? selectedVendor;
+    private List<UnreceivedLine> unreceivedLines = new();
+    private List<ReceiptLine> receiptLines = new();
+
+    private bool CanPost => receiptLines.Count > 0 && receiptLines.All(l => l.SelectedLine != null);
+
+    protected override async Task OnInitializedAsync()
+    {
+        vendors = await DbContext.Vendors.OrderBy(v => v.Name).ToListAsync();
+    }
+
+    private async Task OnVendorChanged(int? vendorId)
+    {
+        selectedVendorId = vendorId;
+        selectedVendor = vendors.FirstOrDefault(v => v.Id == vendorId);
+        receiptLines.Clear();
+        await LoadUnreceivedLines();
+    }
+
+    private async Task LoadUnreceivedLines()
+    {
+        if (selectedVendor == null)
+        {
+            unreceivedLines = new();
+            return;
+        }
+
+        unreceivedLines = await DbContext.OutboundPurchaseOrderLines
+            .Include(l => l.OutboundPurchaseOrder)
+            .Where(l => l.OutboundPurchaseOrder.Status == "OPEN"
+                && l.OutboundPurchaseOrder.VendorName == selectedVendor.Name
+                && l.ReceivedQuantity < l.Quantity)
+            .OrderByDescending(l => l.OutboundPurchaseOrder.CreatedDate)
+            .Select(l => new UnreceivedLine
+            {
+                LineId = l.Id,
+                PoId = l.OutboundPurchaseOrderId,
+                PoNumber = l.OutboundPurchaseOrder.PoNumber,
+                WorkOrderNumber = l.WorkOrderNumber,
+                ToolCode = l.ToolCode,
+                Quantity = l.Quantity,
+                ReceivedQuantity = l.ReceivedQuantity,
+                Description = l.Description,
+                WorkOrderId = l.WorkOrderId
+            })
+            .ToListAsync();
+    }
+
+    private Task<IEnumerable<UnreceivedLine>> SearchUnreceivedLines(string value, CancellationToken token)
+    {
+        // Exclude lines already added to the receipt
+        var alreadySelectedIds = receiptLines
+            .Where(r => r.SelectedLine != null)
+            .Select(r => r.SelectedLine!.LineId)
+            .ToHashSet();
+
+        var available = unreceivedLines.Where(l => !alreadySelectedIds.Contains(l.LineId));
+
+        if (string.IsNullOrWhiteSpace(value))
+            return Task.FromResult(available);
+
+        var lower = value.ToLower();
+        var results = available.Where(l =>
+            l.WorkOrderNumber.ToLower().Contains(lower) ||
+            l.ToolCode.ToLower().Contains(lower) ||
+            l.PoNumber.ToLower().Contains(lower) ||
+            (l.Description?.ToLower().Contains(lower) ?? false));
+
+        return Task.FromResult(results);
+    }
+
+    private void OnLineSelected(int index, UnreceivedLine? line)
+    {
+        if (index < 0 || index >= receiptLines.Count) return;
+        receiptLines[index].SelectedLine = line;
+
+        if (line != null)
+        {
+            receiptLines[index].Quantity = line.Quantity - line.ReceivedQuantity;
+
+            // Auto-add a new blank line if this is the last row and it was just filled
+            if (index == receiptLines.Count - 1)
+            {
+                receiptLines.Add(new ReceiptLine());
+            }
+        }
+    }
+
+    private void AddLine()
+    {
+        receiptLines.Add(new ReceiptLine());
+    }
+
+    private void RemoveLine(int index)
+    {
+        if (index >= 0 && index < receiptLines.Count)
+            receiptLines.RemoveAt(index);
+    }
+
+    private async Task PostReceipt()
+    {
+        // Remove any blank trailing lines
+        receiptLines.RemoveAll(l => l.SelectedLine == null);
+
+        if (receiptLines.Count == 0)
+        {
+            Snackbar.Add("No lines to receive.", Severity.Warning);
+            return;
+        }
+
+        try
+        {
+            var lineIds = receiptLines.Select(l => l.SelectedLine!.LineId).ToList();
+            var lines = await DbContext.OutboundPurchaseOrderLines
+                .Include(l => l.OutboundPurchaseOrder)
+                .Include(l => l.WorkOrder)
+                .Where(l => lineIds.Contains(l.Id))
+                .ToListAsync();
+
+            var now = DateTime.UtcNow;
+            var affectedPoIds = new HashSet<int>();
+            var stage = selectedVendor?.ReceivedStage;
+
+            foreach (var receiptLine in receiptLines)
+            {
+                var dbLine = lines.FirstOrDefault(l => l.Id == receiptLine.SelectedLine!.LineId);
+                if (dbLine == null) continue;
+
+                dbLine.ReceivedQuantity = receiptLine.Quantity;
+                dbLine.ReceivedDate = now;
+                affectedPoIds.Add(dbLine.OutboundPurchaseOrderId);
+
+                var wo = dbLine.WorkOrder;
+                if (wo != null && !string.IsNullOrEmpty(stage))
+                {
+                    wo.Stage = stage;
+                    wo.StageDate = now;
+                    wo.StageNotes = $"Received on PO: {dbLine.OutboundPurchaseOrder.PoNumber}";
+
+                    DbContext.WorkOrderStageLogs.Add(new WorkOrderStageLog
+                    {
+                        WorkOrderId = wo.Id,
+                        Stage = stage,
+                        Timestamp = now,
+                        Notes = $"Received on PO: {dbLine.OutboundPurchaseOrder.PoNumber}"
+                    });
+                }
+            }
+
+            // Auto-complete POs where all lines received
+            foreach (var poId in affectedPoIds)
+            {
+                var po = await DbContext.OutboundPurchaseOrders
+                    .Include(p => p.Lines)
+                    .FirstOrDefaultAsync(p => p.Id == poId);
+
+                if (po != null && po.Lines.All(l => l.ReceivedQuantity >= l.Quantity))
+                {
+                    po.Status = "RECEIVED";
+                }
+            }
+
+            await DbContext.SaveChangesAsync();
+
+            Snackbar.Add($"Received {receiptLines.Count} line(s).", Severity.Success);
+            MudDialog.Close(DialogResult.Ok(receiptLines.Count));
+        }
+        catch (Exception ex)
+        {
+            DbContext.ChangeTracker.Clear();
+            Snackbar.Add($"Error posting receipt: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private void Cancel()
+    {
+        MudDialog.Cancel();
+    }
+
+    public class UnreceivedLine
+    {
+        public int LineId { get; set; }
+        public int PoId { get; set; }
+        public string PoNumber { get; set; } = "";
+        public string WorkOrderNumber { get; set; } = "";
+        public string ToolCode { get; set; } = "";
+        public int Quantity { get; set; }
+        public int ReceivedQuantity { get; set; }
+        public string? Description { get; set; }
+        public int WorkOrderId { get; set; }
+    }
+
+    public class ReceiptLine
+    {
+        public UnreceivedLine? SelectedLine { get; set; }
+        public int Quantity { get; set; } = 1;
+    }
+}

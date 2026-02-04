@@ -48,6 +48,12 @@
                    OnClick="BulkDeleteItems">
             Delete Selected
         </MudButton>
+        <MudDatePicker @bind-Date="shipDate"
+                       Label="Ship Date"
+                       Variant="Variant.Outlined"
+                       Margin="Margin.Dense"
+                       Style="max-width: 180px"
+                       Editable="true" />
         @if (HasSelection)
         {
             <MudText Typo="Typo.body2">@selectedItems.Count item(s) selected</MudText>
@@ -127,6 +133,13 @@
     private bool loading = true;
     private string searchString = "";
     private string methodFilter = "All";
+    private DateTime? shipDate = DateTime.Today;
+
+    private DateTime GetShipTimestamp()
+    {
+        var date = shipDate ?? DateTime.Today;
+        return DateTime.SpecifyKind(date.Date.Add(DateTime.UtcNow.TimeOfDay), DateTimeKind.Utc);
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -189,6 +202,7 @@
         {
             try
             {
+                var shipTimestamp = GetShipTimestamp();
                 item.Status = "SHIPPED";
 
                 var releaseId = item.ReleaseLineItem?.ReleaseId ?? item.ReleaseLineItem?.Release?.Id;
@@ -203,7 +217,7 @@
                     ReleaseNumber = item.ReleaseLineItem?.Release?.ReleaseNumber,
                     Quantity = item.Quantity,
                     Method = item.Method,
-                    Timestamp = DateTime.UtcNow,
+                    Timestamp = shipTimestamp,
                     Notes = "Shipped from milk run staging"
                 };
 
@@ -240,7 +254,7 @@
                         {
                             wo.Status = "COMPLETED";
                             wo.DoneDisposition = "Shipped";
-                            wo.DoneDate = DateTime.UtcNow;
+                            wo.DoneDate = shipTimestamp;
                         }
                     }
                 }
@@ -284,6 +298,7 @@
 
         try
         {
+            var shipTimestamp = GetShipTimestamp();
             var affectedWorkOrderIds = new HashSet<int>();
             var affectedReleaseIds = new HashSet<int>();
 
@@ -303,7 +318,7 @@
                     ReleaseNumber = item.ReleaseLineItem?.Release?.ReleaseNumber,
                     Quantity = item.Quantity,
                     Method = item.Method,
-                    Timestamp = DateTime.UtcNow,
+                    Timestamp = shipTimestamp,
                     Notes = "Shipped from milk run staging (bulk)"
                 };
 
@@ -345,7 +360,7 @@
                     {
                         wo.Status = "COMPLETED";
                         wo.DoneDisposition = "Shipped";
-                        wo.DoneDate = DateTime.UtcNow;
+                        wo.DoneDate = shipTimestamp;
                     }
                 }
             }

@@ -94,7 +94,7 @@ namespace CncJobShop.Web.Services
                             table.ColumnsDefinition(columns =>
                             {
                                 columns.ConstantColumn(65);   // Received
-                                columns.ConstantColumn(65);   // ITEM/Part
+                                columns.ConstantColumn(100);  // ITEM/Part
                                 columns.ConstantColumn(35);   // QTY
                                 columns.RelativeColumn(3);    // DESCRIPTION
                                 columns.ConstantColumn(40);   // Rev

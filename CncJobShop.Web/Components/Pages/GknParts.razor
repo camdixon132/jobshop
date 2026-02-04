@@ -1,0 +1,226 @@
+@page "/gkn-parts"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject ISnackbar Snackbar
+@inject TabManager TabManager
+@inject IJSRuntime JSRuntime
+@rendermode InteractiveServer
+
+<PageTitle>GKN Parts</PageTitle>
+
+<MudText Typo="Typo.h4" GutterBottom="true">GKN Parts</MudText>
+<MudText Typo="Typo.body1" Class="mb-4">Part catalog with dimensions, material costs, and pricing</MudText>
+
+<MudPaper Class="pa-4">
+    <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Class="mb-4">
+        <MudTextField T="string"
+                      Value="@searchString"
+                      ValueChanged="@((string s) => { searchString = s; FilterTools(); })"
+                      Placeholder="Search tool code, die type..."
+                      Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search"
+                      IconSize="Size.Medium"
+                      Class="mt-0"
+                      Immediate="true"
+                      DebounceInterval="300"
+                      Style="min-width: 250px" />
+        <MudSelect T="string"
+                   Value="@dieTypeFilter"
+                   ValueChanged="@((string val) => { dieTypeFilter = val; FilterTools(); })"
+                   Label="Die Type"
+                   Variant="Variant.Outlined"
+                   Clearable="true"
+                   Dense="true"
+                   Style="min-width: 160px"
+                   Margin="Margin.Dense">
+            @foreach (var dt in dieTypes)
+            {
+                <MudSelectItem Value="@dt">@dt</MudSelectItem>
+            }
+        </MudSelect>
+    </MudStack>
+
+    <MudDataGrid T="GknPartViewModel"
+                 Items="@filteredParts"
+                 Dense="true"
+                 Hover="true"
+                 Loading="@loading"
+                 ReadOnly="true"
+                 SortMode="SortMode.Single"
+                 RowsPerPage="100"
+                 FixedHeader="true"
+                 Height="calc(100vh - 260px)">
+
+        <Columns>
+            <PropertyColumn Property="x => x.ToolCode" Title="Tool Code" />
+            <PropertyColumn Property="x => x.Revision" Title="Rev" HeaderStyle="width: 60px" CellStyle="width: 60px" />
+            <PropertyColumn Property="x => x.DieType" Title="Die Type" />
+            <PropertyColumn Property="x => x.FinishOdMm" Title="Finish OD (mm)" Format="F2" />
+            <PropertyColumn Property="x => x.FinishLengthMm" Title="Finish Len (mm)" Format="F2" />
+            <PropertyColumn Property="x => x.TotalMaterialCost" Title="Total Material" Format="C2" />
+            <PropertyColumn Property="x => x.PriceBreak1" Title="@priceBreakHeader1" Format="C2" />
+            <PropertyColumn Property="x => x.PriceBreak2" Title="@priceBreakHeader2" Format="C2" />
+            <TemplateColumn Title="BP" Sortable="false" Filterable="false">
+                <CellTemplate>
+                    @if (context.Item.BlueprintDocumentId.HasValue)
+                    {
+                        <MudTooltip Text="@context.Item.BlueprintFileName">
+                            <MudIconButton Icon="@Icons.Material.Filled.Description"
+                                           Size="Size.Small"
+                                           Color="Color.Default"
+                                           OnClick="@(() => OpenBlueprint(context.Item.BlueprintDocumentId.Value))" />
+                        </MudTooltip>
+                    }
+                </CellTemplate>
+            </TemplateColumn>
+        </Columns>
+
+        <PagerContent>
+            <MudDataGridPager T="GknPartViewModel" />
+        </PagerContent>
+    </MudDataGrid>
+</MudPaper>
+
+@code {
+    private class GknPartViewModel
+    {
+        public int ToolId { get; set; }
+        public string ToolCode { get; set; } = "";
+        public string? Revision { get; set; }
+        public string? DieType { get; set; }
+        public decimal? FinishOdMm { get; set; }
+        public decimal? FinishLengthMm { get; set; }
+        public decimal? TotalMaterialCost { get; set; }
+        public decimal? PriceBreak1 { get; set; }
+        public int? PriceBreak1Qty { get; set; }
+        public decimal? PriceBreak2 { get; set; }
+        public int? PriceBreak2Qty { get; set; }
+        public int? BlueprintDocumentId { get; set; }
+        public string? BlueprintFileName { get; set; }
+    }
+
+    private List<GknPartViewModel> allParts = new();
+    private List<GknPartViewModel> filteredParts = new();
+    private List<string> dieTypes = new();
+    private string searchString = "";
+    private string? dieTypeFilter;
+    private bool loading = true;
+    private string priceBreakHeader1 = "Price 1";
+    private string priceBreakHeader2 = "Price 2";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadParts();
+    }
+
+    private async Task LoadParts()
+    {
+        loading = true;
+        try
+        {
+            var tools = await DbContext.Tools
+                .Include(t => t.PriceBreaks)
+                .Include(t => t.Documents)
+                .Where(t => t.IsActive)
+                .OrderBy(t => t.ToolCode)
+                .ToListAsync();
+
+            var materialLookup = await DbContext.MaterialTypes
+                .ToDictionaryAsync(m => m.Name, m => m);
+
+            allParts = tools.Select(t =>
+            {
+                // Calculate total material cost
+                decimal? totalMaterial = null;
+                if (t.StockWeight.HasValue && materialLookup.TryGetValue(t.MaterialType, out var mat))
+                {
+                    var stockCost = t.StockWeight.Value * mat.StockCostPerLb;
+                    var htCost = t.StockWeight.Value * mat.HeatTreatCostPerLb;
+                    totalMaterial = stockCost + htCost + (t.BladesCost ?? 0m);
+                }
+
+                // Get first two price breaks ordered by quantity
+                var breaks = t.PriceBreaks.OrderBy(pb => pb.Quantity).Take(2).ToList();
+                var bp = t.Documents?.FirstOrDefault(d => d.DocumentType == "Blueprint");
+
+                return new GknPartViewModel
+                {
+                    ToolId = t.Id,
+                    ToolCode = t.ToolCode,
+                    Revision = t.Revision,
+                    DieType = t.DieType,
+                    FinishOdMm = t.FinishOdMm,
+                    FinishLengthMm = t.FinishLengthMm,
+                    TotalMaterialCost = totalMaterial,
+                    PriceBreak1 = breaks.Count > 0 ? breaks[0].Price : null,
+                    PriceBreak1Qty = breaks.Count > 0 ? breaks[0].Quantity : null,
+                    PriceBreak2 = breaks.Count > 1 ? breaks[1].Price : null,
+                    PriceBreak2Qty = breaks.Count > 1 ? breaks[1].Quantity : null,
+                    BlueprintDocumentId = bp?.Id,
+                    BlueprintFileName = bp?.FileName
+                };
+            }).ToList();
+
+            // Build dynamic price break headers from the most common qty levels
+            var allQty1 = allParts.Where(p => p.PriceBreak1Qty.HasValue).Select(p => p.PriceBreak1Qty!.Value).ToList();
+            var allQty2 = allParts.Where(p => p.PriceBreak2Qty.HasValue).Select(p => p.PriceBreak2Qty!.Value).ToList();
+            if (allQty1.Count > 0)
+            {
+                var mostCommon1 = allQty1.GroupBy(q => q).OrderByDescending(g => g.Count()).First().Key;
+                priceBreakHeader1 = $"Price ({mostCommon1}pc)";
+            }
+            if (allQty2.Count > 0)
+            {
+                var mostCommon2 = allQty2.GroupBy(q => q).OrderByDescending(g => g.Count()).First().Key;
+                priceBreakHeader2 = $"Price ({mostCommon2}pc)";
+            }
+
+            dieTypes = tools
+                .Where(t => !string.IsNullOrEmpty(t.DieType))
+                .Select(t => t.DieType!)
+                .Distinct()
+                .OrderBy(d => d)
+                .ToList();
+
+            FilterTools();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading parts: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void FilterTools()
+    {
+        var result = allParts.AsEnumerable();
+
+        if (!string.IsNullOrWhiteSpace(searchString))
+        {
+            var search = searchString.ToLower();
+            result = result.Where(p =>
+                (p.ToolCode?.ToLower().Contains(search) ?? false) ||
+                (p.DieType?.ToLower().Contains(search) ?? false) ||
+                (p.Revision?.ToLower().Contains(search) ?? false)
+            );
+        }
+
+        if (!string.IsNullOrEmpty(dieTypeFilter))
+        {
+            result = result.Where(p => p.DieType == dieTypeFilter);
+        }
+
+        filteredParts = result.ToList();
+    }
+
+    private async Task OpenBlueprint(int documentId)
+    {
+        await JSRuntime.InvokeVoidAsync("open", $"/api/documents/{documentId}");
+    }
+}

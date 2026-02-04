@@ -1,7 +1,9 @@
 @using MudBlazor
 @using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
 @inject ISnackbar Snackbar
-
+@inject ApplicationDbContext DbContext
 
 <MudDialog>
     <DialogContent>
@@ -15,10 +17,16 @@
                                   Variant="Variant.Outlined" />
                 </MudItem>
 
-                <MudItem xs="12" sm="6">
-                    <MudTextField @bind-Value="Tool.KanbanCardClass"
-                                  Label="Kanban Card Class"
-                                  Variant="Variant.Outlined" />
+                <MudItem xs="12" sm="3">
+                    <MudSwitch @bind-Value="Tool.IsActive"
+                               Label="Active"
+                               Color="Color.Success" />
+                </MudItem>
+
+                <MudItem xs="12" sm="3">
+                    <MudSwitch @bind-Value="Tool.IsKanban"
+                               Label="Kanban"
+                               Color="Color.Primary" />
                 </MudItem>
 
                 <MudItem xs="12">
@@ -28,53 +36,214 @@
                                   Variant="Variant.Outlined" />
                 </MudItem>
 
-                <MudItem xs="12" sm="6">
-                    <MudTextField @bind-Value="Tool.JobNumber"
-                                  Label="GKN Job Number"
-                                  Variant="Variant.Outlined" />
-                </MudItem>
+                @* Kanban Stocking (shown when IsKanban) *@
+                @if (Tool.IsKanban)
+                {
+                    <MudItem xs="12">
+                        <MudText Typo="Typo.h6" Class="mt-2 mb-2">Kanban Stocking</MudText>
+                        <MudDivider />
+                    </MudItem>
 
-                <MudItem xs="12" sm="6">
-                    <MudTextField @bind-Value="Tool.QbJobNumber"
-                                  Label="QuickBooks Job Number"
-                                  Variant="Variant.Outlined" />
-                </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudTextField @bind-Value="Tool.KanbanCardClass"
+                                      Label="Kanban Card Class"
+                                      Variant="Variant.Outlined" />
+                    </MudItem>
 
-                <MudItem xs="12" sm="6">
-                    <MudSwitch @bind-Value="Tool.IsActive"
-                               Label="Active"
-                               Color="Color.Success" />
-                </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudTextField @bind-Value="Tool.JobNumber"
+                                      Label="GKN Job Number"
+                                      Variant="Variant.Outlined" />
+                    </MudItem>
 
+                    <MudItem xs="12" sm="6">
+                        <MudTextField @bind-Value="Tool.QbJobNumber"
+                                      Label="QuickBooks Job Number"
+                                      Variant="Variant.Outlined" />
+                    </MudItem>
+
+                    <MudItem xs="12" sm="6">
+                        <MudTextField @bind-Value="Tool.MinStockPolicy"
+                                      Label="Min Stock Policy"
+                                      Required="true"
+                                      RequiredError="Min policy is required"
+                                      HelperText="Enter a number or 'ORDER'"
+                                      Variant="Variant.Outlined" />
+                    </MudItem>
+
+                    <MudItem xs="12" sm="6">
+                        <MudNumericField @bind-Value="Tool.MaxStock"
+                                         Label="Max Stock"
+                                         Required="true"
+                                         Min="0"
+                                         Variant="Variant.Outlined" />
+                    </MudItem>
+
+                    <MudItem xs="12">
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
+                            <MudText Typo="Typo.body2">
+                                <strong>Min = "ORDER":</strong> Don't build until customer sends a release. When release arrives, build to Max quantity.<br />
+                                <strong>Min = number:</strong> Maintain at least this quantity. If below Min, build up to Max.
+                            </MudText>
+                        </MudAlert>
+                    </MudItem>
+                }
+
+                @* Specifications *@
                 <MudItem xs="12">
-                    <MudText Typo="Typo.h6" Class="mt-2 mb-2">Stocking Policy</MudText>
+                    <MudText Typo="Typo.h6" Class="mt-2 mb-2">Specifications</MudText>
+                    <MudDivider />
+                </MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudSelect @bind-Value="Tool.DieType"
+                               Label="Die Type"
+                               Variant="Variant.Outlined"
+                               Clearable="true">
+                        @foreach (var dt in DieTypes)
+                        {
+                            <MudSelectItem Value="@dt">@dt</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="Tool.Type"
+                                  Label="Type (Detailed)"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="Tool.Revision"
+                                  Label="Revision"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+
+                @* Dimensions *@
+                <MudItem xs="12">
+                    <MudText Typo="Typo.h6" Class="mt-2 mb-2">Dimensions (input in mm)</MudText>
                     <MudDivider />
                 </MudItem>
 
                 <MudItem xs="12" sm="6">
-                    <MudTextField @bind-Value="Tool.MinStockPolicy"
-                                  Label="Min Stock Policy"
-                                  Required="true"
-                                  RequiredError="Min policy is required"
-                                  HelperText="Enter a number or 'ORDER'"
-                                  Variant="Variant.Outlined" />
+                    <MudNumericField @bind-Value="Tool.FinishOdMm"
+                                     Label="Finish OD (mm)"
+                                     Variant="Variant.Outlined"
+                                     Format="F3"
+                                     Min="0m" />
                 </MudItem>
 
                 <MudItem xs="12" sm="6">
-                    <MudNumericField @bind-Value="Tool.MaxStock"
-                                     Label="Max Stock"
-                                     Required="true"
-                                     Min="0"
-                                     Variant="Variant.Outlined" />
+                    <MudNumericField @bind-Value="Tool.FinishLengthMm"
+                                     Label="Finish Length (mm)"
+                                     Variant="Variant.Outlined"
+                                     Format="F3"
+                                     Min="0m" />
                 </MudItem>
 
+                @if (Tool.FinishOdMm.HasValue || Tool.FinishLengthMm.HasValue)
+                {
+                    <MudItem xs="12">
+                        <MudPaper Class="pa-3" Outlined="true">
+                            <MudText Typo="Typo.subtitle2" Color="Color.Secondary" Class="mb-2">Computed Stock Values</MudText>
+                            <MudStack Row="true" Spacing="6" Wrap="Wrap.Wrap">
+                                <MudStack Spacing="0">
+                                    <MudText Typo="Typo.caption">Finish OD (in)</MudText>
+                                    <MudText Typo="Typo.body2">@(Tool.FinishOdIn.HasValue ? $"{Tool.FinishOdIn.Value:F4}" : "—")</MudText>
+                                </MudStack>
+                                <MudStack Spacing="0">
+                                    <MudText Typo="Typo.caption">Finish Length (in)</MudText>
+                                    <MudText Typo="Typo.body2">@(Tool.FinishLengthIn.HasValue ? $"{Tool.FinishLengthIn.Value:F4}" : "—")</MudText>
+                                </MudStack>
+                                <MudStack Spacing="0">
+                                    <MudText Typo="Typo.caption">Stock OD</MudText>
+                                    <MudText Typo="Typo.body2">@(Tool.StockOd.HasValue ? $"{Tool.StockOd.Value:F3}" : "—")</MudText>
+                                </MudStack>
+                                <MudStack Spacing="0">
+                                    <MudText Typo="Typo.caption">Stock Length</MudText>
+                                    <MudText Typo="Typo.body2">@(Tool.StockLength.HasValue ? $"{Tool.StockLength.Value:F3}" : "—")</MudText>
+                                </MudStack>
+                                <MudStack Spacing="0">
+                                    <MudText Typo="Typo.caption">Stock Weight</MudText>
+                                    <MudText Typo="Typo.body2">@(Tool.StockWeight.HasValue ? $"{Tool.StockWeight.Value:F0}" : "—")</MudText>
+                                </MudStack>
+                            </MudStack>
+                        </MudPaper>
+                    </MudItem>
+                }
+
+                @* Features & Costs *@
                 <MudItem xs="12">
-                    <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
-                        <MudText Typo="Typo.body2">
-                            <strong>Min = "ORDER":</strong> Don't build until customer sends a release. When release arrives, build to Max quantity.<br />
-                            <strong>Min = number:</strong> Maintain at least this quantity. If below Min, build up to Max.
-                        </MudText>
-                    </MudAlert>
+                    <MudText Typo="Typo.h6" Class="mt-2 mb-2">Features & Costs</MudText>
+                    <MudDivider />
+                </MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudSelect @bind-Value="Tool.MaterialType"
+                               Label="Material Type"
+                               Variant="Variant.Outlined">
+                        @foreach (var mt in materialTypeNames)
+                        {
+                            <MudSelectItem Value="@mt">@mt</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudSelect @bind-Value="Tool.SteamGrooveCount"
+                               Label="Steam Grooves"
+                               Variant="Variant.Outlined"
+                               Clearable="true">
+                        <MudSelectItem T="int?" Value="@((int?)3)">3 SG</MudSelectItem>
+                        <MudSelectItem T="int?" Value="@((int?)4)">4 SG</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="Tool.AdditionalFeatures"
+                                  Label="Additional Features"
+                                  HelperText="HT, MILL, CVD, GRIND, TAP, etc."
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudNumericField @bind-Value="Tool.BladesCost"
+                                     Label="Blades Cost"
+                                     Variant="Variant.Outlined"
+                                     Format="F2"
+                                     Adornment="Adornment.Start"
+                                     AdornmentText="$"
+                                     Min="0m" />
+                </MudItem>
+
+                @* Quote Information *@
+                <MudItem xs="12">
+                    <MudText Typo="Typo.h6" Class="mt-2 mb-2">Quote Information</MudText>
+                    <MudDivider />
+                </MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="Tool.QuoteNumber"
+                                  Label="Quote Number"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudDatePicker @bind-Date="quoteDate"
+                                   Label="Quote Date"
+                                   Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudTextField @bind-Value="Tool.QuotedBy"
+                                  Label="Quoted By"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+
+                <MudItem xs="12" sm="4">
+                    <MudSwitch @bind-Value="Tool.PoReceived"
+                               Label="PO Received"
+                               Color="Color.Primary" />
                 </MudItem>
             </MudGrid>
         </MudForm>
@@ -101,16 +270,44 @@
     private MudForm form = null!;
     private bool success;
 
+    private DateTime? quoteDate;
+
+    private List<string> materialTypeNames = new() { "H13" };
+
+    private static readonly string[] DieTypes =
+    {
+        "Bell Die", "Bottle Die", "Comp Ring Assy", "Die Spacer", "Drive Plug",
+        "Housing", "Inner Liner", "Inner Punch", "Insert", "Insert Sleeve",
+        "KO Pin", "Punch", "Pusher", "Stem Die", "Stripper Pin"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        quoteDate = Tool.QuoteDate?.ToLocalTime();
+
+        var names = await DbContext.MaterialTypes
+            .OrderBy(m => m.Name)
+            .Select(m => m.Name)
+            .ToListAsync();
+
+        if (names.Count > 0)
+            materialTypeNames = names;
+    }
+
     private async Task Submit()
     {
         await form.Validate();
 
         if (form.IsValid)
         {
-            if (!ValidateMinMaxPolicy())
+            if (Tool.IsKanban && !ValidateMinMaxPolicy())
             {
                 return;
             }
+
+            Tool.QuoteDate = quoteDate.HasValue
+                ? DateTime.SpecifyKind(quoteDate.Value, DateTimeKind.Utc)
+                : null;
 
             MudDialog.Close(DialogResult.Ok(Tool));
         }

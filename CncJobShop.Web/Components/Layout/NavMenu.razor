@@ -47,12 +47,6 @@
                 </button>
             </div>
             <div class="nav-item">
-                <button class="nav-link @(IsActive(typeof(Pages.PurchaseOrders)) ? "active" : "")"
-                        @onclick="@(() => OpenTab("Purchase Orders", Icons.Material.Filled.Receipt, typeof(Pages.PurchaseOrders)))">
-                    Purchase Orders
-                </button>
-            </div>
-            <div class="nav-item">
                 <button class="nav-link @(IsActive(typeof(Pages.MilkRun)) ? "active" : "")"
                         @onclick="@(() => OpenTab("Milk Run", Icons.Material.Filled.LocalShipping, typeof(Pages.MilkRun)))">
                     Milk Run
@@ -62,6 +56,32 @@
                 <button class="nav-link @(IsActive(typeof(Pages.Inventory)) ? "active" : "")"
                         @onclick="@(() => OpenTab("Inventory", Icons.Material.Filled.Inventory, typeof(Pages.Inventory)))">
                     Inventory
+                </button>
+            </div>
+        </div>
+
+        <div class="nav-section">
+            <div class="nav-section-label">PURCHASING / RECEIVING</div>
+            <div class="nav-item">
+                <button class="nav-link @(IsActive(typeof(Pages.PurchaseOrders)) ? "active" : "")"
+                        @onclick="@(() => OpenTab("Purchase Orders", Icons.Material.Filled.Receipt, typeof(Pages.PurchaseOrders)))">
+                    Purchase Orders
+                </button>
+            </div>
+            <div class="nav-item">
+                <button class="nav-link @(IsActive(typeof(Pages.Receiving)) ? "active" : "")"
+                        @onclick="@(() => OpenTab("Receiving", Icons.Material.Filled.MoveToInbox, typeof(Pages.Receiving)))">
+                    Receiving
+                </button>
+            </div>
+        </div>
+
+        <div class="nav-section">
+            <div class="nav-section-label">QUOTING</div>
+            <div class="nav-item">
+                <button class="nav-link @(IsActive(typeof(Pages.GknParts)) ? "active" : "")"
+                        @onclick="@(() => OpenTab("GKN Parts", Icons.Material.Filled.RequestQuote, typeof(Pages.GknParts)))">
+                    GKN Parts
                 </button>
             </div>
         </div>

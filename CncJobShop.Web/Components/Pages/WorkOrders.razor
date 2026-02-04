@@ -117,7 +117,9 @@
                  Loading="@loading"
                  RowsPerPage="100"
                  MultiSelection="true"
-                 @bind-SelectedItems="selectedWorkOrders">
+                 @bind-SelectedItems="selectedWorkOrders"
+                 FixedHeader="true"
+                 Height="calc(100vh - 310px)">
         <Columns>
             <SelectColumn T="WorkOrder" />
             <HierarchyColumn T="WorkOrder" />
@@ -426,6 +428,7 @@
         "Material Received" => Color.Info,
         "Soft Turning(In House)" => Color.Primary,
         "Soft Turning(Blades)" => Color.Primary,
+        "HT Needed" => Color.Secondary,
         "Heat Treat" => Color.Secondary,
         "Hard Turning" => Color.Tertiary,
         "Finishing" => Color.Dark,
@@ -502,32 +505,15 @@
 
             var first = wos.First();
 
-            // Generate PO number: BPO-YYYYMMDD-N
-            var today = DateTime.UtcNow.ToString("yyyyMMdd");
-            var prefix = $"BPO-{today}-";
+            // Generate PO number: B-YYMMDD-N
+            var today = DateTime.UtcNow.ToString("yyMMdd");
+            var prefix = $"B-{today}-";
             var existingCount = await DbContext.OutboundPurchaseOrders
                 .CountAsync(po => po.PoNumber.StartsWith(prefix));
             var seq = existingCount + 1;
             var poNumber = $"{prefix}{seq}";
 
-            // Batch lookup: ToolCode → MasterTool
-            var toolCodes = wos
-                .Where(wo => wo.Tool != null)
-                .Select(wo => wo.Tool.ToolCode.Trim())
-                .Distinct()
-                .ToList();
-
-            var allCandidates = await DbContext.MasterTools.ToListAsync();
-            var masterToolLookup = new Dictionary<string, MasterTool>(StringComparer.OrdinalIgnoreCase);
-            foreach (var tc in toolCodes)
-            {
-                var match = allCandidates.FirstOrDefault(mt =>
-                    mt.PartNumber.Trim().StartsWith(tc, StringComparison.OrdinalIgnoreCase));
-                if (match != null)
-                    masterToolLookup[tc] = match;
-            }
-
-            // Build PDF model
+            // Build PDF model — read spec fields directly from Tool
             var model = new BladesPurchaseOrderModel
             {
                 PoNumber = poNumber,
@@ -536,15 +522,17 @@
                 Lines = wos.Select(wo =>
                 {
                     var toolCode = wo.Tool?.ToolCode?.Trim() ?? "";
-                    masterToolLookup.TryGetValue(toolCode, out var mt);
+                    var itemPart = (wo.Tool?.IsKanban == true && !string.IsNullOrEmpty(wo.Tool?.QbJobNumber))
+                        ? $"{wo.Tool.QbJobNumber}{wo.WorkOrderNumber}"
+                        : wo.WorkOrderNumber;
                     return new BladesPurchaseOrderLine
                     {
-                        WorkOrderNumber = wo.WorkOrderNumber,
+                        WorkOrderNumber = itemPart,
                         Quantity = wo.QuantityPlanned,
                         ToolCode = toolCode,
-                        DieType = mt?.DieType ?? "",
-                        SteamGrooveCount = mt?.SteamGrooveCount,
-                        Revision = mt?.Revision ?? ""
+                        DieType = wo.Tool?.DieType ?? "",
+                        SteamGrooveCount = wo.Tool?.SteamGrooveCount,
+                        Revision = wo.Tool?.Revision ?? ""
                     };
                 }).ToList()
             };
@@ -571,9 +559,8 @@
             foreach (var wo in wos)
             {
                 var toolCode = wo.Tool?.ToolCode?.Trim() ?? "";
-                masterToolLookup.TryGetValue(toolCode, out var mt);
-                var sgCount = mt?.SteamGrooveCount;
-                var desc = $"{toolCode} {mt?.DieType ?? ""}{(sgCount.HasValue ? $" SG: {sgCount}" : "")}".Trim();
+                var sgCount = wo.Tool?.SteamGrooveCount;
+                var desc = $"{toolCode} {wo.Tool?.DieType ?? ""}{(sgCount.HasValue ? $" SG: {sgCount}" : "")}".Trim();
 
                 po.Lines.Add(new OutboundPurchaseOrderLine
                 {
@@ -651,9 +638,9 @@
 
             var first = wos.First();
 
-            // Generate PO number: SPO-YYYYMMDD-N
-            var today = DateTime.UtcNow.ToString("yyyyMMdd");
-            var prefix = $"SPO-{today}-";
+            // Generate PO number: SB-YYMMDD-N
+            var today = DateTime.UtcNow.ToString("yyMMdd");
+            var prefix = $"SB-{today}-";
             var existingCount = await DbContext.OutboundPurchaseOrders
                 .CountAsync(po => po.PoNumber.StartsWith(prefix));
             var seq = existingCount + 1;
@@ -664,24 +651,7 @@
             var woNumber = woParent.StartsWith("W", StringComparison.OrdinalIgnoreCase)
                 ? woParent.Substring(1) : woParent;
 
-            // Batch lookup: ToolCode → MasterTool
-            var toolCodes = wos
-                .Where(wo => wo.Tool != null)
-                .Select(wo => wo.Tool.ToolCode.Trim())
-                .Distinct()
-                .ToList();
-
-            var allCandidates = await DbContext.MasterTools.ToListAsync();
-            var masterToolLookup = new Dictionary<string, MasterTool>(StringComparer.OrdinalIgnoreCase);
-            foreach (var tc in toolCodes)
-            {
-                var match = allCandidates.FirstOrDefault(mt =>
-                    mt.PartNumber.Trim().StartsWith(tc, StringComparison.OrdinalIgnoreCase));
-                if (match != null)
-                    masterToolLookup[tc] = match;
-            }
-
-            // Build PDF model
+            // Build PDF model — read spec fields directly from Tool
             var model = new SbsmOrderModel
             {
                 PoNumber = poNumber,
@@ -691,20 +661,27 @@
                 Lines = wos.Select(wo =>
                 {
                     var toolCode = wo.Tool?.ToolCode?.Trim() ?? "";
-                    masterToolLookup.TryGetValue(toolCode, out var mt);
 
-                    var size = mt?.StockOd != null ? $"{FormatFraction(mt.StockOd.Value)}\" Dia." : "";
-                    var length = mt?.StockLength != null ? $"{FormatFraction(mt.StockLength.Value)}\"" : "";
+                    var size = wo.Tool?.StockOd != null ? $"{FormatFraction(wo.Tool.StockOd.Value)}\" Dia." : "";
+                    var length = wo.Tool?.StockLength != null ? $"{FormatFraction(wo.Tool.StockLength.Value)}\"" : "";
 
-                    var woLine = wo.WorkOrderNumber;
-                    if (!string.IsNullOrEmpty(woParent) && woLine.StartsWith(woParent + "-", StringComparison.OrdinalIgnoreCase))
-                        woLine = woNumber + "-" + woLine.Substring(woParent.Length + 1);
+                    string woLine;
+                    if (wo.Tool?.IsKanban == true && !string.IsNullOrEmpty(wo.Tool?.QbJobNumber))
+                    {
+                        woLine = $"{wo.Tool.QbJobNumber}{wo.WorkOrderNumber}";
+                    }
+                    else
+                    {
+                        woLine = wo.WorkOrderNumber;
+                        if (!string.IsNullOrEmpty(woParent) && woLine.StartsWith(woParent + "-", StringComparison.OrdinalIgnoreCase))
+                            woLine = woNumber + "-" + woLine.Substring(woParent.Length + 1);
+                    }
 
                     return new SbsmOrderLine
                     {
                         Pieces = wo.QuantityPlanned,
                         WoLineNumber = woLine,
-                        Grade = mt?.MaterialType ?? "H13",
+                        Grade = wo.Tool?.MaterialType ?? "H13",
                         Size = size,
                         Length = length
                     };
@@ -732,8 +709,7 @@
             foreach (var wo in wos)
             {
                 var toolCode = wo.Tool?.ToolCode?.Trim() ?? "";
-                masterToolLookup.TryGetValue(toolCode, out var mt);
-                var desc = $"{toolCode} {mt?.MaterialType ?? "H13"}".Trim();
+                var desc = $"{toolCode} {wo.Tool?.MaterialType ?? "H13"}".Trim();
 
                 po.Lines.Add(new OutboundPurchaseOrderLine
                 {
@@ -1268,7 +1244,7 @@
         };
         TabManager.OpenTab($"Drill Down: {tool.ToolCode}",
             Icons.Material.Filled.ZoomIn,
-            typeof(Pages.KanbanDrillDown),
+            typeof(Pages.ToolDrillDown),
             parameters,
             singleton: false);
     }

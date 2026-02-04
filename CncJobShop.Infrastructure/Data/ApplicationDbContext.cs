@@ -1,98 +1,35 @@
-﻿using CncJobShop.Domain.Entities;
+using CncJobShop.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using System.Collections.Generic;
 using System.Reflection.Emit;
 
 namespace CncJobShop.Infrastructure.Data
 {
-    /// <summary>
-    /// Database context - this is the bridge between your C# code and PostgreSQL.
-    /// DbContext manages:
-    /// - Database connections
-    /// - Querying data (LINQ to SQL)
-    /// - Saving changes (transactions)
-    /// - Change tracking
-    /// 
-    /// Think of this as the "manager" that talks to your database.
-    /// </summary>
     public class ApplicationDbContext : DbContext
     {
-        /// <summary>
-        /// Constructor - receives configuration from dependency injection
-        /// </summary>
         public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
             : base(options)
         {
         }
 
-        // DbSet properties - each one represents a table in the database
-        // You query these like: _context.Tools.Where(t => t.IsActive)
-
-        /// <summary>
-        /// Tools table (tblTools in your Excel)
-        /// </summary>
+        // DbSet properties
         public DbSet<Tool> Tools { get; set; } = null!;
-
-        /// <summary>
-        /// Purchase Orders table
-        /// </summary>
         public DbSet<PurchaseOrder> PurchaseOrders { get; set; } = null!;
-
-        /// <summary>
-        /// Releases table (tblReleases in your Excel)
-        /// </summary>
         public DbSet<Release> Releases { get; set; } = null!;
-
-        /// <summary>
-        /// Release Line Items table
-        /// </summary>
         public DbSet<ReleaseLineItem> ReleaseLineItems { get; set; } = null!;
-
-        /// <summary>
-        /// Work Orders table (tblWorkOrders in your Excel)
-        /// </summary>
         public DbSet<WorkOrder> WorkOrders { get; set; } = null!;
-
-        /// <summary>
-        /// Inventory Lines table (tblInvMaster in your Excel)
-        /// </summary>
         public DbSet<InventoryLine> InventoryLines { get; set; } = null!;
-
-        /// <summary>
-        /// Allocations table (tblAllocations in your Excel)
-        /// </summary>
         public DbSet<Allocation> Allocations { get; set; } = null!;
-
-        /// <summary>
-        /// Milk Run Items table (tblMilkRun in your Excel)
-        /// </summary>
         public DbSet<MilkRunItem> MilkRunItems { get; set; } = null!;
-
-        /// <summary>
-        /// WO Flow Events table (tblWOFlow in your Excel)
-        /// </summary>
         public DbSet<WOFlowEvent> WOFlowEvents { get; set; } = null!;
-
-        /// <summary>
-        /// Work Order Stage Logs - audit trail of stage transitions
-        /// </summary>
         public DbSet<WorkOrderStageLog> WorkOrderStageLogs { get; set; } = null!;
-
-        public DbSet<MasterTool> MasterTools { get; set; } = null!;
-
-        public DbSet<MasterToolPriceBreak> MasterToolPriceBreaks { get; set; } = null!;
-
-        public DbSet<MasterToolDocument> MasterToolDocuments { get; set; } = null!;
-
+        public DbSet<ToolPriceBreak> ToolPriceBreaks { get; set; } = null!;
+        public DbSet<ToolDocument> ToolDocuments { get; set; } = null!;
         public DbSet<MaterialType> MaterialTypes { get; set; } = null!;
-
+        public DbSet<Vendor> Vendors { get; set; } = null!;
         public DbSet<OutboundPurchaseOrder> OutboundPurchaseOrders { get; set; } = null!;
         public DbSet<OutboundPurchaseOrderLine> OutboundPurchaseOrderLines { get; set; } = null!;
 
-        /// <summary>
-        /// OnModelCreating - this is where we configure relationships, indexes, and constraints
-        /// Think of this as defining the "rules" for how tables relate to each other
-        /// </summary>
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -100,51 +37,41 @@ namespace CncJobShop.Infrastructure.Data
             // Configure Tool entity
             modelBuilder.Entity<Tool>(entity =>
             {
-                // Create unique index on ToolCode (can't have duplicate tool codes)
                 entity.HasIndex(t => t.ToolCode).IsUnique();
-
-                // Create index for active tools (for faster queries)
                 entity.HasIndex(t => t.IsActive);
+                entity.HasIndex(t => t.IsKanban);
+                entity.HasIndex(t => t.DieType);
             });
 
             // Configure PurchaseOrder entity
             modelBuilder.Entity<PurchaseOrder>(entity =>
             {
-                // QB Number must be unique
                 entity.HasIndex(po => po.QbNumber).IsUnique();
-
-                // Index for querying by status
                 entity.HasIndex(po => po.Status);
             });
 
             // Configure Release entity
             modelBuilder.Entity<Release>(entity =>
             {
-                // Release Number should be unique
                 entity.HasIndex(r => r.ReleaseNumber).IsUnique();
-
-                // Index for querying by status and due date
                 entity.HasIndex(r => r.Status);
                 entity.HasIndex(r => r.DueDate);
 
-                // Configure relationship: Release belongs to PurchaseOrder
                 entity.HasOne(r => r.PurchaseOrder)
                     .WithMany(po => po.Releases)
                     .HasForeignKey(r => r.PurchaseOrderId)
-                    .OnDelete(DeleteBehavior.Restrict); // Don't cascade delete
+                    .OnDelete(DeleteBehavior.Restrict);
             });
 
             // Configure ReleaseLineItem entity
             modelBuilder.Entity<ReleaseLineItem>(entity =>
             {
-                // One Release can have only one line item per Tool
                 entity.HasIndex(rli => new { rli.ReleaseId, rli.ToolId }).IsUnique();
 
-                // Relationships
                 entity.HasOne(rli => rli.Release)
                     .WithMany(r => r.LineItems)
                     .HasForeignKey(rli => rli.ReleaseId)
-                    .OnDelete(DeleteBehavior.Cascade); // Delete line items if release is deleted
+                    .OnDelete(DeleteBehavior.Cascade);
 
                 entity.HasOne(rli => rli.Tool)
                     .WithMany(t => t.ReleaseLineItems)
@@ -155,16 +82,10 @@ namespace CncJobShop.Infrastructure.Data
             // Configure WorkOrder entity
             modelBuilder.Entity<WorkOrder>(entity =>
             {
-                // Work Order Number must be unique
                 entity.HasIndex(wo => wo.WorkOrderNumber).IsUnique();
-
-                // Index for FIFO queries (tool + created date)
                 entity.HasIndex(wo => new { wo.ToolId, wo.CreatedDate });
-
-                // Index for status
                 entity.HasIndex(wo => wo.Status);
 
-                // Relationship
                 entity.HasOne(wo => wo.Tool)
                     .WithMany(t => t.WorkOrders)
                     .HasForeignKey(wo => wo.ToolId)
@@ -174,10 +95,8 @@ namespace CncJobShop.Infrastructure.Data
             // Configure InventoryLine entity
             modelBuilder.Entity<InventoryLine>(entity =>
             {
-                // Index for FIFO queries (tool + timestamp)
                 entity.HasIndex(il => new { il.ToolId, il.InvTimestamp });
 
-                // Relationship
                 entity.HasOne(il => il.Tool)
                     .WithMany(t => t.InventoryLines)
                     .HasForeignKey(il => il.ToolId)
@@ -187,23 +106,20 @@ namespace CncJobShop.Infrastructure.Data
             // Configure Allocation entity
             modelBuilder.Entity<Allocation>(entity =>
             {
-                // Indexes for querying allocations
                 entity.HasIndex(a => a.ReleaseLineItemId);
                 entity.HasIndex(a => a.WorkOrderNumber);
                 entity.HasIndex(a => new { a.ToolId, a.AllocatedDate });
 
-                // Relationships
                 entity.HasOne(a => a.ReleaseLineItem)
                     .WithMany(rli => rli.Allocations)
                     .HasForeignKey(a => a.ReleaseLineItemId)
-                    .OnDelete(DeleteBehavior.Cascade); // Delete allocations if release line is deleted
+                    .OnDelete(DeleteBehavior.Cascade);
 
                 entity.HasOne(a => a.Tool)
                     .WithMany()
                     .HasForeignKey(a => a.ToolId)
                     .OnDelete(DeleteBehavior.Restrict);
 
-                // Optional relationships (nullable foreign keys)
                 entity.HasOne(a => a.WorkOrder)
                     .WithMany(wo => wo.Allocations)
                     .HasForeignKey(a => a.WorkOrderId)
@@ -220,11 +136,9 @@ namespace CncJobShop.Infrastructure.Data
             // Configure MilkRunItem entity
             modelBuilder.Entity<MilkRunItem>(entity =>
             {
-                // Indexes
                 entity.HasIndex(mr => mr.ReleaseLineItemId);
                 entity.HasIndex(mr => mr.Status);
 
-                // Relationships
                 entity.HasOne(mr => mr.ReleaseLineItem)
                     .WithMany(rli => rli.MilkRunItems)
                     .HasForeignKey(mr => mr.ReleaseLineItemId)
@@ -260,33 +174,25 @@ namespace CncJobShop.Infrastructure.Data
                     .OnDelete(DeleteBehavior.Cascade);
             });
 
-            // Configure MasterTool entity
-            modelBuilder.Entity<MasterTool>(entity =>
+            // Configure ToolPriceBreak entity
+            modelBuilder.Entity<ToolPriceBreak>(entity =>
             {
-                entity.HasIndex(mt => mt.PartNumber).IsUnique();
-                entity.HasIndex(mt => mt.DieType);
-                entity.HasIndex(mt => mt.IsActive);
-            });
+                entity.HasIndex(pb => new { pb.ToolId, pb.Quantity }).IsUnique();
 
-            // Configure MasterToolPriceBreak entity
-            modelBuilder.Entity<MasterToolPriceBreak>(entity =>
-            {
-                entity.HasIndex(pb => new { pb.MasterToolId, pb.Quantity }).IsUnique();
-
-                entity.HasOne(pb => pb.MasterTool)
-                    .WithMany(mt => mt.PriceBreaks)
-                    .HasForeignKey(pb => pb.MasterToolId)
+                entity.HasOne(pb => pb.Tool)
+                    .WithMany(t => t.PriceBreaks)
+                    .HasForeignKey(pb => pb.ToolId)
                     .OnDelete(DeleteBehavior.Cascade);
             });
 
-            // Configure MasterToolDocument entity
-            modelBuilder.Entity<MasterToolDocument>(entity =>
+            // Configure ToolDocument entity
+            modelBuilder.Entity<ToolDocument>(entity =>
             {
-                entity.HasIndex(d => d.MasterToolId);
+                entity.HasIndex(d => d.ToolId);
 
-                entity.HasOne(d => d.MasterTool)
-                    .WithMany(mt => mt.Documents)
-                    .HasForeignKey(d => d.MasterToolId)
+                entity.HasOne(d => d.Tool)
+                    .WithMany(t => t.Documents)
+                    .HasForeignKey(d => d.ToolId)
                     .OnDelete(DeleteBehavior.Cascade);
             });
 
@@ -294,6 +200,12 @@ namespace CncJobShop.Infrastructure.Data
             modelBuilder.Entity<MaterialType>(entity =>
             {
                 entity.HasIndex(m => m.Name).IsUnique();
+            });
+
+            // Configure Vendor entity
+            modelBuilder.Entity<Vendor>(entity =>
+            {
+                entity.HasIndex(v => v.Name).IsUnique();
             });
 
             // Configure OutboundPurchaseOrder entity
@@ -310,6 +222,7 @@ namespace CncJobShop.Infrastructure.Data
             {
                 entity.HasIndex(l => l.OutboundPurchaseOrderId);
                 entity.HasIndex(l => l.WorkOrderId);
+                entity.HasIndex(l => l.ReceivedDate);
 
                 entity.HasOne(l => l.OutboundPurchaseOrder)
                     .WithMany(po => po.Lines)
@@ -330,13 +243,11 @@ namespace CncJobShop.Infrastructure.Data
             // Configure WOFlowEvent entity
             modelBuilder.Entity<WOFlowEvent>(entity =>
             {
-                // Indexes for querying events
                 entity.HasIndex(wf => wf.EventType);
                 entity.HasIndex(wf => wf.WorkOrderNumber);
                 entity.HasIndex(wf => wf.ReleaseId);
                 entity.HasIndex(wf => wf.Timestamp);
 
-                // Relationships
                 entity.HasOne(wf => wf.Tool)
                     .WithMany()
                     .HasForeignKey(wf => wf.ToolId)
@@ -356,28 +267,18 @@ namespace CncJobShop.Infrastructure.Data
             });
         }
 
-        /// <summary>
-        /// Override SaveChanges to automatically update LastModifiedDate fields
-        /// This runs before any changes are saved to the database
-        /// </summary>
         public override int SaveChanges()
         {
             UpdateTimestamps();
             return base.SaveChanges();
         }
 
-        /// <summary>
-        /// Async version of SaveChanges
-        /// </summary>
         public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
         {
             UpdateTimestamps();
             return base.SaveChangesAsync(cancellationToken);
         }
 
-        /// <summary>
-        /// Helper method to update timestamps on modified entities
-        /// </summary>
         private void UpdateTimestamps()
         {
             var entries = ChangeTracker.Entries()
@@ -385,23 +286,21 @@ namespace CncJobShop.Infrastructure.Data
 
             foreach (var entry in entries)
             {
-                // Update LastModifiedDate for tools
                 if (entry.Entity is Tool tool)
                 {
                     tool.LastModifiedDate = DateTime.UtcNow;
                 }
-                // Update LastModifiedDate for releases
                 else if (entry.Entity is Release release)
                 {
                     release.LastModifiedDate = DateTime.UtcNow;
                 }
-                else if (entry.Entity is MasterTool masterTool)
-                {
-                    masterTool.LastModifiedDate = DateTime.UtcNow;
-                }
                 else if (entry.Entity is MaterialType materialType)
                 {
                     materialType.LastModifiedDate = DateTime.UtcNow;
+                }
+                else if (entry.Entity is Vendor vendor)
+                {
+                    vendor.LastModifiedDate = DateTime.UtcNow;
                 }
             }
         }

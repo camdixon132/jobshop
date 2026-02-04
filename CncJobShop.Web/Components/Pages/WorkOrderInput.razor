@@ -80,11 +80,11 @@
             <thead>
                 <tr>
                     <th style="width: 40px;">#</th>
-                    <th style="min-width: 200px;">@(IsNonKanban ? "Part Number" : "Tool")</th>
+                    <th style="min-width: 200px;">Tool</th>
                     <th style="width: 100px; text-align:right;">WO Qty</th>
                     <th style="width: 160px;">Due Date</th>
                     <th style="width: 120px;">Alt #</th>
-                    @if (!IsNonKanban)
+                    @if (showKanbanColumns)
                     {
                         <th style="width: 60px; text-align:right;">Min</th>
                         <th style="width: 60px; text-align:right;">Max</th>
@@ -103,32 +103,18 @@
                     <tr>
                         <td>@(idx + 1)</td>
                         <td>
-                            @if (IsNonKanban)
-                            {
-                                <MudAutocomplete T="MasterTool"
-                                                 Value="@line.SelectedMasterTool"
-                                                 SearchFunc="@SearchMasterTools"
-                                                 ToStringFunc="@(mt => mt == null ? "" : $"{mt.PartNumber} - {mt.DieType}")"
-                                                 ValueChanged="@((MasterTool mt) => OnMasterToolSelected(idx, mt))"
-                                                 Variant="Variant.Outlined"
-                                                 Margin="Margin.Dense"
-                                                 Dense="true"
-                                                 Clearable="true"
-                                                 ResetValueOnEmptyText="true" />
-                            }
-                            else
-                            {
-                                <MudAutocomplete T="Tool"
-                                                 Value="@line.SelectedTool"
-                                                 SearchFunc="@SearchTools"
-                                                 ToStringFunc="@(t => t == null ? "" : $"{t.ToolCode} - {t.Description}")"
-                                                 ValueChanged="@((Tool t) => OnToolSelected(idx, t))"
-                                                 Variant="Variant.Outlined"
-                                                 Margin="Margin.Dense"
-                                                 Dense="true"
-                                                 Clearable="true"
-                                                 ResetValueOnEmptyText="true" />
-                            }
+                            <MudAutocomplete T="Tool"
+                                             Value="@line.SelectedTool"
+                                             SearchFunc="@SearchTools"
+                                             ToStringFunc="@(t => t == null ? "" : $"{t.ToolCode} - {(t.DieType ?? t.Description)}")"
+                                             ValueChanged="@((Tool t) => OnToolSelected(idx, t))"
+                                             Variant="Variant.Outlined"
+                                             Margin="Margin.Dense"
+                                             Dense="true"
+                                             Clearable="true"
+                                             ResetValueOnEmptyText="true"
+                                             CoerceText="false"
+                                             CoerceValue="false" />
                         </td>
                         <td>
                             <MudNumericField T="int" @bind-Value="line.Quantity" Variant="Variant.Outlined"
@@ -142,7 +128,7 @@
                             <MudTextField T="string" @bind-Value="line.AltNumber" Variant="Variant.Outlined"
                                           Margin="Margin.Dense" />
                         </td>
-                        @if (!IsNonKanban)
+                        @if (showKanbanColumns)
                         {
                             <td style="text-align:right; vertical-align: middle;">@line.MinStock</td>
                             <td style="text-align:right; vertical-align: middle;">@line.MaxStock</td>
@@ -188,10 +174,12 @@
 
     private bool IsNonKanban => orderType == "Spot Buy" || orderType == "Prototype";
 
+    // Show kanban stock info columns when any selected tool has IsKanban=true
+    private bool showKanbanColumns => !IsNonKanban || toolLines.Any(l => l.SelectedTool?.IsKanban == true);
+
     // Reference data
     private List<Release> availableReleases = new();
     private List<Tool> allTools = new();
-    private List<MasterTool> allMasterTools = new();
     private Dictionary<int, int> toolInProcessQty = new();
     private Dictionary<int, int> toolInventoryQty = new();
     private Dictionary<int, int> toolReleasedQty = new();
@@ -223,11 +211,6 @@
         allTools = await DbContext.Tools
             .Where(t => t.IsActive)
             .OrderBy(t => t.ToolCode)
-            .ToListAsync();
-
-        allMasterTools = await DbContext.MasterTools
-            .Where(mt => mt.IsActive)
-            .OrderBy(mt => mt.PartNumber)
             .ToListAsync();
 
         // Pre-load WIP (in process) quantities per tool
@@ -288,7 +271,6 @@
     private void OnOrderTypeChanged(string newType)
     {
         orderType = newType;
-        // Clear tool lines when switching types since the autocomplete type changes
         toolLines.Clear();
         selectedReleaseId = null;
     }
@@ -364,7 +346,7 @@
             toolLines.RemoveAt(index);
     }
 
-    // --- Kanban: search Tools ---
+    // --- Single unified tool search ---
 
     private Task<IEnumerable<Tool>> SearchTools(string value, CancellationToken token)
     {
@@ -374,7 +356,8 @@
         var lower = value.ToLower();
         var results = allTools.Where(t =>
             (t.ToolCode?.ToLower().Contains(lower) ?? false) ||
-            (t.Description?.ToLower().Contains(lower) ?? false));
+            (t.Description?.ToLower().Contains(lower) ?? false) ||
+            (t.DieType?.ToLower().Contains(lower) ?? false));
 
         return Task.FromResult(results);
     }
@@ -389,11 +372,22 @@
         if (tool != null)
         {
             line.AltNumber = tool.QbJobNumber ?? "";
-            line.MinStock = tool.GetNumericMinStock().ToString();
-            line.MaxStock = tool.MaxStock.ToString();
-            line.InProcess = toolInProcessQty.GetValueOrDefault(tool.Id).ToString();
-            line.ReleasedQty = toolReleasedQty.GetValueOrDefault(tool.Id).ToString();
-            line.InventoryQty = toolInventoryQty.GetValueOrDefault(tool.Id).ToString();
+            if (tool.IsKanban)
+            {
+                line.MinStock = tool.GetNumericMinStock().ToString();
+                line.MaxStock = tool.MaxStock.ToString();
+                line.InProcess = toolInProcessQty.GetValueOrDefault(tool.Id).ToString();
+                line.ReleasedQty = toolReleasedQty.GetValueOrDefault(tool.Id).ToString();
+                line.InventoryQty = toolInventoryQty.GetValueOrDefault(tool.Id).ToString();
+            }
+            else
+            {
+                line.MinStock = "";
+                line.MaxStock = "";
+                line.InProcess = "";
+                line.ReleasedQty = "";
+                line.InventoryQty = "";
+            }
         }
         else
         {
@@ -403,60 +397,6 @@
             line.InProcess = "";
             line.ReleasedQty = "";
             line.InventoryQty = "";
-        }
-    }
-
-    // --- Non-Kanban: search MasterTools ---
-
-    private Task<IEnumerable<MasterTool>> SearchMasterTools(string value, CancellationToken token)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return Task.FromResult(allMasterTools.AsEnumerable());
-
-        var lower = value.ToLower();
-        var results = allMasterTools.Where(mt =>
-            (mt.PartNumber?.ToLower().Contains(lower) ?? false) ||
-            (mt.DieType?.ToLower().Contains(lower) ?? false));
-
-        return Task.FromResult(results);
-    }
-
-    private async Task OnMasterToolSelected(int lineIndex, MasterTool? mt)
-    {
-        if (lineIndex < 0 || lineIndex >= toolLines.Count) return;
-        var line = toolLines[lineIndex];
-        line.SelectedMasterTool = mt;
-
-        if (mt != null)
-        {
-            // Find or create a matching Tool record
-            var tool = allTools.FirstOrDefault(t =>
-                t.ToolCode.Trim().StartsWith(mt.PartNumber.Trim(), StringComparison.OrdinalIgnoreCase));
-
-            if (tool == null)
-            {
-                // Auto-create Tool from MasterTool — mark inactive so it
-                // doesn't appear in the Kanban Master (Spot Buy / Prototype only)
-                tool = new Tool
-                {
-                    ToolCode = mt.PartNumber,
-                    Description = mt.DieType ?? mt.PartNumber,
-                    MinStockPolicy = "ORDER",
-                    IsActive = false,
-                    CreatedDate = DateTime.UtcNow
-                };
-                DbContext.Tools.Add(tool);
-                await DbContext.SaveChangesAsync();
-                allTools.Add(tool);
-            }
-
-            line.ToolId = tool.Id;
-            line.AltNumber = "";
-        }
-        else
-        {
-            line.ToolId = null;
-            line.AltNumber = "";
         }
     }
 
@@ -577,7 +517,6 @@
     private class WoInputLine
     {
         public Tool? SelectedTool { get; set; }
-        public MasterTool? SelectedMasterTool { get; set; }
         public int? ToolId { get; set; }
         public int Quantity { get; set; } = 1;
         public DateTime? DueDate { get; set; }

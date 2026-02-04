@@ -627,14 +627,20 @@ namespace CncJobShop.Web.Services
                 using var workbook = new XLWorkbook(filePath);
                 var ws = workbook.Worksheets.First(); // "Quote" sheet
 
-                // Clear existing master tool data
-                _log.Add("Clearing existing master tool data...");
-                _db.MasterToolDocuments.RemoveRange(_db.MasterToolDocuments);
-                _db.MasterToolPriceBreaks.RemoveRange(_db.MasterToolPriceBreaks);
-                _db.MasterTools.RemoveRange(_db.MasterTools);
+                // Clear existing price breaks and documents (they'll be re-imported)
+                _log.Add("Clearing existing tool spec import data...");
+                _db.ToolDocuments.RemoveRange(_db.ToolDocuments);
+                _db.ToolPriceBreaks.RemoveRange(_db.ToolPriceBreaks);
                 await _db.SaveChangesAsync();
 
-                int toolCount = 0;
+                // Load existing tools for matching by ToolCode
+                var existingTools = await _db.Tools.ToListAsync();
+                var toolLookup = existingTools.ToDictionary(
+                    t => t.ToolCode.Trim().ToLowerInvariant(),
+                    t => t);
+
+                int updatedCount = 0;
+                int createdCount = 0;
                 int priceCount = 0;
 
                 // Row 1 = Heat Treat Price, Row 2 = H13 Price, Row 3 = Headers, Data starts at Row 4
@@ -671,27 +677,46 @@ namespace CncJobShop.Web.Services
                     // Type (col 23)
                     var type = row.Cell(23).GetString().Trim();
 
-                    var masterTool = new MasterTool
-                    {
-                        PartNumber = partNumber,
-                        Revision = string.IsNullOrEmpty(revision) ? null : revision,
-                        DieType = string.IsNullOrEmpty(dieType) ? null : dieType,
-                        FinishOdMm = finishOdMm,
-                        FinishLengthMm = finishLengthMm,
-                        SteamGrooveCount = steamGrooveCount,
-                        AdditionalFeatures = additionalFeatures,
-                        BladesCost = bladesCost,
-                        QuoteNumber = string.IsNullOrEmpty(quoteNumber) ? null : quoteNumber,
-                        QuoteDate = quoteDate.HasValue ? DateTime.SpecifyKind(quoteDate.Value, DateTimeKind.Utc) : null,
-                        QuotedBy = string.IsNullOrEmpty(quotedBy) ? null : quotedBy,
-                        PoReceived = poReceived,
-                        Type = string.IsNullOrEmpty(type) ? null : type,
-                        MaterialType = "H13",
-                        IsActive = true
-                    };
+                    // Try to find existing tool by ToolCode match
+                    var key = partNumber.ToLowerInvariant();
+                    Tool tool;
 
-                    _db.MasterTools.Add(masterTool);
-                    toolCount++;
+                    if (toolLookup.TryGetValue(key, out var existing))
+                    {
+                        // Update existing tool with spec data
+                        tool = existing;
+                        updatedCount++;
+                    }
+                    else
+                    {
+                        // Create new non-Kanban tool
+                        tool = new Tool
+                        {
+                            ToolCode = partNumber,
+                            IsActive = true,
+                            IsKanban = false,
+                            MinStockPolicy = "0",
+                            MaxStock = 0
+                        };
+                        _db.Tools.Add(tool);
+                        toolLookup[key] = tool;
+                        createdCount++;
+                    }
+
+                    // Apply spec fields
+                    tool.Revision = string.IsNullOrEmpty(revision) ? null : revision;
+                    tool.DieType = string.IsNullOrEmpty(dieType) ? null : dieType;
+                    tool.FinishOdMm = finishOdMm;
+                    tool.FinishLengthMm = finishLengthMm;
+                    tool.SteamGrooveCount = steamGrooveCount;
+                    tool.AdditionalFeatures = additionalFeatures;
+                    tool.BladesCost = bladesCost;
+                    tool.QuoteNumber = string.IsNullOrEmpty(quoteNumber) ? null : quoteNumber;
+                    tool.QuoteDate = quoteDate.HasValue ? DateTime.SpecifyKind(quoteDate.Value, DateTimeKind.Utc) : null;
+                    tool.QuotedBy = string.IsNullOrEmpty(quotedBy) ? null : quotedBy;
+                    tool.PoReceived = poReceived;
+                    tool.Type = string.IsNullOrEmpty(type) ? null : type;
+                    tool.MaterialType = "H13";
 
                     // Import price breaks (cols 8, 9, 10)
                     decimal? price1 = ParseDecimal(row.Cell(8));
@@ -700,23 +725,23 @@ namespace CncJobShop.Web.Services
 
                     if (price1.HasValue && price1.Value > 0)
                     {
-                        masterTool.PriceBreaks.Add(new MasterToolPriceBreak { Quantity = 1, Price = price1.Value });
+                        tool.PriceBreaks.Add(new ToolPriceBreak { Quantity = 1, Price = price1.Value });
                         priceCount++;
                     }
                     if (price2.HasValue && price2.Value > 0)
                     {
-                        masterTool.PriceBreaks.Add(new MasterToolPriceBreak { Quantity = 2, Price = price2.Value });
+                        tool.PriceBreaks.Add(new ToolPriceBreak { Quantity = 2, Price = price2.Value });
                         priceCount++;
                     }
                     if (price4.HasValue && price4.Value > 0)
                     {
-                        masterTool.PriceBreaks.Add(new MasterToolPriceBreak { Quantity = 4, Price = price4.Value });
+                        tool.PriceBreaks.Add(new ToolPriceBreak { Quantity = 4, Price = price4.Value });
                         priceCount++;
                     }
                 }
 
                 await _db.SaveChangesAsync();
-                _log.Add($"Imported {toolCount} master tools with {priceCount} price breaks.");
+                _log.Add($"Updated {updatedCount} existing tools, created {createdCount} new tools, with {priceCount} price breaks.");
 
                 // Auto-link prints from the Prints folder
                 var printsFolder = Path.Combine(Path.GetDirectoryName(filePath) ?? "", "Prints");
@@ -816,12 +841,12 @@ namespace CncJobShop.Web.Services
                 return;
             }
 
-            // Build a lookup of part numbers to MasterTool IDs
-            var tools = await _db.MasterTools
-                .Select(mt => new { mt.Id, mt.PartNumber })
+            // Build a lookup of tool codes to Tool IDs
+            var tools = await _db.Tools
+                .Select(t => new { t.Id, t.ToolCode })
                 .ToListAsync();
             var toolLookup = tools.ToDictionary(
-                t => t.PartNumber.ToLowerInvariant(),
+                t => t.ToolCode.Trim().ToLowerInvariant(),
                 t => t.Id);
 
             int linked = 0;
@@ -831,18 +856,18 @@ namespace CncJobShop.Web.Services
             {
                 var fileName = Path.GetFileNameWithoutExtension(pdfPath).ToLowerInvariant();
 
-                if (toolLookup.TryGetValue(fileName, out int masterToolId))
+                if (toolLookup.TryGetValue(fileName, out int toolId))
                 {
-                    var doc = new MasterToolDocument
+                    var doc = new ToolDocument
                     {
-                        MasterToolId = masterToolId,
+                        ToolId = toolId,
                         FileName = Path.GetFileName(pdfPath),
                         FilePath = pdfPath,
                         DocumentType = "Blueprint",
                         Description = "Auto-linked from Prints folder",
                         UploadDate = DateTime.UtcNow
                     };
-                    _db.MasterToolDocuments.Add(doc);
+                    _db.ToolDocuments.Add(doc);
                     linked++;
                 }
                 else
@@ -852,7 +877,7 @@ namespace CncJobShop.Web.Services
             }
 
             await _db.SaveChangesAsync();
-            _log.Add($"Linked {linked} blueprint PDFs to master tools ({notMatched} PDFs did not match any part number).");
+            _log.Add($"Linked {linked} blueprint PDFs to tools ({notMatched} PDFs did not match any tool code).");
         }
 
         // Helper: map Excel WO status to domain status

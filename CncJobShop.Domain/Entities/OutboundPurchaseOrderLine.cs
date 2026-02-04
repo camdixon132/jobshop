@@ -30,6 +30,9 @@ namespace CncJobShop.Domain.Entities
 
         public int LineNumber { get; set; }
 
+        public int ReceivedQuantity { get; set; }
+        public DateTime? ReceivedDate { get; set; }
+
         [ForeignKey("OutboundPurchaseOrderId")]
         public virtual OutboundPurchaseOrder OutboundPurchaseOrder { get; set; } = null!;
 

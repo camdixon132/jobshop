@@ -1,0 +1,252 @@
+@page "/receiving"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+<PageTitle>Receiving</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-2">Receiving</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">Receive items from outbound purchase orders.</MudText>
+
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudStack Row="true" Spacing="4" Class="mb-4" AlignItems="AlignItems.Center">
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="OpenNewReceipt">
+            New Receipt
+        </MudButton>
+        <MudTextField T="string"
+                      Value="@searchString"
+                      Placeholder="Search received items..."
+                      Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search"
+                      IconSize="Size.Medium"
+                      Class="mt-0"
+                      Style="max-width: 400px;"
+                      Immediate="true"
+                      DebounceInterval="300"
+                      ValueChanged="@((string s) => { searchString = s; FilterLines(); })" />
+    </MudStack>
+
+    @if (loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else
+    {
+        <MudText Typo="Typo.h6" Class="mb-2">Pending (Unreceived)</MudText>
+        @if (filteredPendingLines.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">No unreceived PO lines.</MudAlert>
+        }
+        else
+        {
+            <MudSimpleTable Dense="true" Hover="true" Bordered="true" Class="mb-4">
+                <thead>
+                    <tr>
+                        <th>PO #</th>
+                        <th>Vendor</th>
+                        <th>ITEM/Part</th>
+                        <th>Tool Code</th>
+                        <th style="text-align:right">Ordered</th>
+                        <th style="text-align:right">Received</th>
+                        <th>Description</th>
+                        <th>PO Date</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var line in filteredPendingLines)
+                    {
+                        <tr>
+                            <td>
+                                <MudChip T="string"
+                                         Color="@(line.VendorType == "Blades" ? Color.Primary : Color.Warning)"
+                                         Size="Size.Small">
+                                    @line.PoNumber
+                                </MudChip>
+                            </td>
+                            <td>@line.VendorName</td>
+                            <td>@line.WorkOrderNumber</td>
+                            <td>@line.ToolCode</td>
+                            <td style="text-align:right">@line.Quantity</td>
+                            <td style="text-align:right">@line.ReceivedQuantity</td>
+                            <td>@line.Description</td>
+                            <td>@line.CreatedDate.ToLocalTime().ToString("yyyy-MM-dd")</td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+
+        <MudText Typo="Typo.h6" Class="mb-2">Recently Received</MudText>
+        @if (filteredReceivedLines.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true">No recently received items.</MudAlert>
+        }
+        else
+        {
+            <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+                <thead>
+                    <tr>
+                        <th>PO #</th>
+                        <th>Vendor</th>
+                        <th>ITEM/Part</th>
+                        <th>Tool Code</th>
+                        <th style="text-align:right">Qty</th>
+                        <th>Received Date</th>
+                        <th>Description</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var line in filteredReceivedLines)
+                    {
+                        <tr style="background-color: rgba(76, 175, 80, 0.08);">
+                            <td>@line.PoNumber</td>
+                            <td>@line.VendorName</td>
+                            <td>@line.WorkOrderNumber</td>
+                            <td>@line.ToolCode</td>
+                            <td style="text-align:right">@line.ReceivedQuantity</td>
+                            <td>@line.ReceivedDate?.ToLocalTime().ToString("yyyy-MM-dd h:mm tt")</td>
+                            <td>@line.Description</td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+    }
+</MudPaper>
+
+@code {
+    private class ReceivingLineViewModel
+    {
+        public int LineId { get; set; }
+        public string PoNumber { get; set; } = "";
+        public string VendorType { get; set; } = "";
+        public string VendorName { get; set; } = "";
+        public DateTime CreatedDate { get; set; }
+        public string WorkOrderNumber { get; set; } = "";
+        public string ToolCode { get; set; } = "";
+        public int Quantity { get; set; }
+        public int ReceivedQuantity { get; set; }
+        public DateTime? ReceivedDate { get; set; }
+        public string? Description { get; set; }
+    }
+
+    private List<ReceivingLineViewModel> pendingLines = new();
+    private List<ReceivingLineViewModel> receivedLines = new();
+    private List<ReceivingLineViewModel> filteredPendingLines = new();
+    private List<ReceivingLineViewModel> filteredReceivedLines = new();
+    private bool loading = true;
+    private string searchString = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadLines();
+    }
+
+    private async Task LoadLines()
+    {
+        loading = true;
+        try
+        {
+            pendingLines = await DbContext.OutboundPurchaseOrderLines
+                .Include(l => l.OutboundPurchaseOrder)
+                .Where(l => l.OutboundPurchaseOrder.Status == "OPEN" && l.ReceivedQuantity < l.Quantity)
+                .OrderByDescending(l => l.OutboundPurchaseOrder.CreatedDate)
+                .Select(l => new ReceivingLineViewModel
+                {
+                    LineId = l.Id,
+                    PoNumber = l.OutboundPurchaseOrder.PoNumber,
+                    VendorType = l.OutboundPurchaseOrder.VendorType,
+                    VendorName = l.OutboundPurchaseOrder.VendorName,
+                    CreatedDate = l.OutboundPurchaseOrder.CreatedDate,
+                    WorkOrderNumber = l.WorkOrderNumber,
+                    ToolCode = l.ToolCode,
+                    Quantity = l.Quantity,
+                    ReceivedQuantity = l.ReceivedQuantity,
+                    Description = l.Description
+                })
+                .ToListAsync();
+
+            receivedLines = await DbContext.OutboundPurchaseOrderLines
+                .Include(l => l.OutboundPurchaseOrder)
+                .Where(l => l.ReceivedDate != null)
+                .OrderByDescending(l => l.ReceivedDate)
+                .Take(50)
+                .Select(l => new ReceivingLineViewModel
+                {
+                    LineId = l.Id,
+                    PoNumber = l.OutboundPurchaseOrder.PoNumber,
+                    VendorType = l.OutboundPurchaseOrder.VendorType,
+                    VendorName = l.OutboundPurchaseOrder.VendorName,
+                    CreatedDate = l.OutboundPurchaseOrder.CreatedDate,
+                    WorkOrderNumber = l.WorkOrderNumber,
+                    ToolCode = l.ToolCode,
+                    Quantity = l.Quantity,
+                    ReceivedQuantity = l.ReceivedQuantity,
+                    ReceivedDate = l.ReceivedDate,
+                    Description = l.Description
+                })
+                .ToListAsync();
+
+            FilterLines();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading receiving data: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void FilterLines()
+    {
+        if (string.IsNullOrWhiteSpace(searchString))
+        {
+            filteredPendingLines = pendingLines;
+            filteredReceivedLines = receivedLines;
+            return;
+        }
+
+        var search = searchString.ToLower();
+        filteredPendingLines = pendingLines.Where(l =>
+            l.WorkOrderNumber.ToLower().Contains(search) ||
+            l.ToolCode.ToLower().Contains(search) ||
+            l.PoNumber.ToLower().Contains(search) ||
+            l.VendorName.ToLower().Contains(search) ||
+            (l.Description?.ToLower().Contains(search) ?? false)).ToList();
+
+        filteredReceivedLines = receivedLines.Where(l =>
+            l.WorkOrderNumber.ToLower().Contains(search) ||
+            l.ToolCode.ToLower().Contains(search) ||
+            l.PoNumber.ToLower().Contains(search) ||
+            l.VendorName.ToLower().Contains(search) ||
+            (l.Description?.ToLower().Contains(search) ?? false)).ToList();
+    }
+
+    private async Task OpenNewReceipt()
+    {
+        var options = new DialogOptions
+        {
+            CloseOnEscapeKey = true,
+            MaxWidth = MaxWidth.Medium,
+            FullWidth = true
+        };
+
+        var dialog = await DialogService.ShowAsync<Dialogs.ReceiveDialog>("New Receipt", options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled)
+        {
+            await LoadLines();
+        }
+    }
+}

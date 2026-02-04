@@ -71,6 +71,11 @@
                 </CellTemplate>
             </TemplateColumn>
             <PropertyColumn Property="x => x.LineCount" Title="Lines" />
+            <TemplateColumn Title="Received" SortBy="@(new Func<PoViewModel, object>(x => x.ReceivedLineCount))">
+                <CellTemplate>
+                    @context.Item.ReceivedLineCount / @context.Item.LineCount
+                </CellTemplate>
+            </TemplateColumn>
             <TemplateColumn Title="Status" SortBy="@(new Func<PoViewModel, object>(x => x.Status))">
                 <CellTemplate>
                     <MudChip T="string"
@@ -95,6 +100,14 @@
                                            Title="Cancel PO"
                                            OnClick="@(() => CancelPo(context.Item))" />
                         }
+                        @if (context.Item.Status == "OPEN" || context.Item.Status == "CANCELLED")
+                        {
+                            <MudIconButton Icon="@Icons.Material.Filled.DeleteForever"
+                                           Size="Size.Small"
+                                           Color="Color.Error"
+                                           Title="Delete PO"
+                                           OnClick="@(() => DeletePo(context.Item))" />
+                        }
                     </MudStack>
                 </CellTemplate>
             </TemplateColumn>
@@ -115,6 +128,7 @@
         public DateTime CreatedDate { get; set; }
         public string Status { get; set; } = "";
         public int LineCount { get; set; }
+        public int ReceivedLineCount { get; set; }
     }
 
     private List<PoViewModel> allPos = new();
@@ -145,7 +159,8 @@
                     VendorName = po.VendorName,
                     CreatedDate = po.CreatedDate,
                     Status = po.Status,
-                    LineCount = po.Lines.Count
+                    LineCount = po.Lines.Count,
+                    ReceivedLineCount = po.Lines.Count(l => l.ReceivedQuantity >= l.Quantity)
                 })
                 .ToListAsync();
 
@@ -206,6 +221,35 @@
     private async Task DownloadPdf(int poId)
     {
         await JSRuntime.InvokeVoidAsync("open", $"/api/outbound-po/{poId}/pdf");
+    }
+
+    private async Task DeletePo(PoViewModel poVm)
+    {
+        var confirm = await DialogService.ShowMessageBox(
+            "Delete Purchase Order",
+            $"Permanently delete PO {poVm.PoNumber}? This will remove the PO and all its line items. This cannot be undone.",
+            yesText: "Delete", cancelText: "Cancel");
+
+        if (confirm != true) return;
+
+        try
+        {
+            var po = await DbContext.OutboundPurchaseOrders
+                .Include(p => p.Lines)
+                .FirstOrDefaultAsync(p => p.Id == poVm.Id);
+            if (po != null)
+            {
+                DbContext.OutboundPurchaseOrders.Remove(po);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"PO {poVm.PoNumber} deleted.", Severity.Success);
+                await LoadPurchaseOrders();
+            }
+        }
+        catch (Exception ex)
+        {
+            DbContext.ChangeTracker.Clear();
+            Snackbar.Add($"Error deleting PO: {ex.Message}", Severity.Error);
+        }
     }
 
     private async Task CancelPo(PoViewModel poVm)

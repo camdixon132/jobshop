@@ -1,0 +1,67 @@
+@using MudBlazor
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Web.Components.Dialogs
+
+<MudDialog>
+    <DialogContent>
+        <MudForm @ref="form" @bind-IsValid="@success">
+            <MudGrid>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="Vendor.Name"
+                                  Label="Vendor Name"
+                                  Required="true"
+                                  RequiredError="Name is required"
+                                  Placeholder="e.g. Blades Tool, SBSM"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudSelect T="string"
+                               @bind-Value="Vendor.ReceivedStage"
+                               Label="Received Stage"
+                               Variant="Variant.Outlined"
+                               HelperText="WO stage to set when receiving from this vendor">
+                        @foreach (var stage in SetStageDialog.Stages)
+                        {
+                            <MudSelectItem Value="@stage">@stage</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+            </MudGrid>
+        </MudForm>
+    </DialogContent>
+
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary"
+                   Variant="Variant.Filled"
+                   OnClick="Submit"
+                   Disabled="@(!success)">
+            Save
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter]
+    public Vendor Vendor { get; set; } = new();
+
+    private MudForm form = null!;
+    private bool success;
+
+    private async Task Submit()
+    {
+        await form.Validate();
+        if (form.IsValid)
+        {
+            MudDialog.Close(DialogResult.Ok(Vendor));
+        }
+    }
+
+    private void Cancel()
+    {
+        MudDialog.Cancel();
+    }
+}

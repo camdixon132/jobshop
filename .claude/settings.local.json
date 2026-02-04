@@ -32,7 +32,12 @@
       "Bash(powershell -Command \"Get-Process -Name ''CncJobShop.Web'' -ErrorAction SilentlyContinue | Stop-Process -Force; Write-Output ''Done''\")",
       "Bash(powershell:*)",
       "Bash(Select-String -Pattern \"error\" -NotMatch \"warning\")",
-      "Bash(Select-String -Pattern \"error|succeeded|failed\")"
+      "Bash(Select-String -Pattern \"error|succeeded|failed\")",
+      "Bash(Select-String \"error\")",
+      "Bash(where:*)",
+      "Bash(\"C:\\\\Program Files\\\\PostgreSQL\\\\18\\\\bin\\\\psql.exe\":*)",
+      "Bash(PGPASSWORD='Lynnepaul1963@@' \"C:\\\\Program Files\\\\PostgreSQL\\\\18\\\\bin\\\\psql.exe\" -h localhost -p 5432 -U postgres -d cncjobshop -c \"SELECT 1\")",
+      "Bash(PGPASSWORD='Lynnepaul1963@@' \"C:\\\\Program Files\\\\PostgreSQL\\\\18\\\\bin\\\\psql.exe\":*)"
     ]
   }
 }

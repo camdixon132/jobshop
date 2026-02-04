@@ -49,9 +49,10 @@ else
                     {
                         <MudButton Variant="Variant.Filled"
                                    Color="Color.Success"
-                                   StartIcon="@Icons.Material.Filled.CheckCircle"
-                                   OnClick="MarkAsReceived">
-                            Mark as Received
+                                   StartIcon="@Icons.Material.Filled.MoveToInbox"
+                                   Disabled="@(!selectedLines.Any())"
+                                   OnClick="ReceiveSelected">
+                            Receive Selected
                         </MudButton>
                         <MudButton Variant="Variant.Outlined"
                                    Color="Color.Error"
@@ -60,6 +61,12 @@ else
                             Cancel PO
                         </MudButton>
                     }
+                    <MudButton Variant="Variant.Outlined"
+                               Color="Color.Error"
+                               StartIcon="@Icons.Material.Filled.DeleteForever"
+                               OnClick="DeletePo">
+                        Delete PO
+                    </MudButton>
                 </MudStack>
             </MudStack>
         </MudCardContent>
@@ -69,17 +76,41 @@ else
     <MudSimpleTable Dense="true" Hover="true" Bordered="true" Class="mb-4">
         <thead>
             <tr>
+                @if (po.Status == "OPEN")
+                {
+                    <th style="width:40px">
+                        <MudCheckBox T="bool" Value="@allSelected" ValueChanged="ToggleSelectAll" Dense="true" />
+                    </th>
+                }
                 <th>#</th>
                 <th>WO #</th>
                 <th>Tool Code</th>
                 <th style="text-align:right">Qty</th>
+                <th style="text-align:center">Received</th>
                 <th>Description</th>
             </tr>
         </thead>
         <tbody>
             @foreach (var line in po.Lines.OrderBy(l => l.LineNumber))
             {
-                <tr>
+                var isReceived = line.ReceivedQuantity >= line.Quantity;
+                <tr style="@(isReceived ? "background-color: rgba(76, 175, 80, 0.1);" : "")">
+                    @if (po.Status == "OPEN")
+                    {
+                        <td>
+                            @if (!isReceived)
+                            {
+                                <MudCheckBox T="bool"
+                                             Value="@selectedLines.Contains(line)"
+                                             ValueChanged="@((bool v) => ToggleLine(line, v))"
+                                             Dense="true" />
+                            }
+                            else
+                            {
+                                <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" Size="Size.Small" />
+                            }
+                        </td>
+                    }
                     <td>@line.LineNumber</td>
                     <td>
                         <MudLink Underline="Underline.Hover" Color="Color.Primary"
@@ -90,6 +121,20 @@ else
                     </td>
                     <td>@line.ToolCode</td>
                     <td style="text-align:right">@line.Quantity</td>
+                    <td style="text-align:center">
+                        @if (isReceived)
+                        {
+                            <MudChip T="string" Color="Color.Success" Size="Size.Small">@line.ReceivedQuantity / @line.Quantity</MudChip>
+                        }
+                        else if (line.ReceivedQuantity > 0)
+                        {
+                            <MudChip T="string" Color="Color.Warning" Size="Size.Small">@line.ReceivedQuantity / @line.Quantity</MudChip>
+                        }
+                        else
+                        {
+                            <MudText Typo="Typo.body2">0 / @line.Quantity</MudText>
+                        }
+                    </td>
                     <td>@line.Description</td>
                 </tr>
             }
@@ -131,7 +176,18 @@ else
 
     private OutboundPurchaseOrder? po;
     private List<WorkOrderStageLog> stageLogs = new();
+    private HashSet<OutboundPurchaseOrderLine> selectedLines = new();
     private bool loading = true;
+
+    private bool allSelected
+    {
+        get
+        {
+            if (po == null) return false;
+            var unreceived = po.Lines.Where(l => l.ReceivedQuantity < l.Quantity).ToList();
+            return unreceived.Count > 0 && unreceived.All(l => selectedLines.Contains(l));
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -170,28 +226,87 @@ else
         }
     }
 
-    private async Task MarkAsReceived()
+    private void ToggleLine(OutboundPurchaseOrderLine line, bool selected)
+    {
+        if (selected)
+            selectedLines.Add(line);
+        else
+            selectedLines.Remove(line);
+    }
+
+    private void ToggleSelectAll(bool selectAll)
     {
         if (po == null) return;
+        if (selectAll)
+        {
+            foreach (var line in po.Lines.Where(l => l.ReceivedQuantity < l.Quantity))
+                selectedLines.Add(line);
+        }
+        else
+        {
+            selectedLines.Clear();
+        }
+    }
 
+    private async Task ReceiveSelected()
+    {
+        if (po == null || !selectedLines.Any()) return;
+
+        var count = selectedLines.Count;
         var confirm = await DialogService.ShowMessageBox(
-            "Mark as Received",
-            $"Mark PO {po.PoNumber} as received?",
-            yesText: "Mark Received", cancelText: "Cancel");
+            "Receive Lines",
+            $"Receive {count} selected line(s) on PO {po.PoNumber}?",
+            yesText: "Receive", cancelText: "Cancel");
 
         if (confirm != true) return;
 
         try
         {
-            po.Status = "RECEIVED";
+            var now = DateTime.UtcNow;
+
+            foreach (var line in selectedLines)
+            {
+                line.ReceivedQuantity = line.Quantity;
+                line.ReceivedDate = now;
+
+                var wo = line.WorkOrder;
+                if (wo != null)
+                {
+                    if (po.VendorType == "Blades")
+                        wo.Stage = "HT Needed";
+                    else
+                        wo.Stage = "Material Received";
+
+                    wo.StageDate = now;
+                    wo.StageNotes = $"Received on PO: {po.PoNumber}";
+
+                    DbContext.WorkOrderStageLogs.Add(new WorkOrderStageLog
+                    {
+                        WorkOrderId = wo.Id,
+                        Stage = wo.Stage,
+                        Timestamp = now,
+                        Notes = $"Received on PO: {po.PoNumber}"
+                    });
+                }
+            }
+
+            // Auto-complete PO if all lines received
+            if (po.Lines.All(l => l.ReceivedQuantity >= l.Quantity))
+            {
+                po.Status = "RECEIVED";
+            }
+
             await DbContext.SaveChangesAsync();
-            Snackbar.Add($"PO {po.PoNumber} marked as received.", Severity.Success);
-            StateHasChanged();
+
+            var receivedCount = selectedLines.Count;
+            selectedLines.Clear();
+            Snackbar.Add($"Received {receivedCount} line(s) on PO {po.PoNumber}.", Severity.Success);
+            await LoadData();
         }
         catch (Exception ex)
         {
             DbContext.ChangeTracker.Clear();
-            Snackbar.Add($"Error: {ex.Message}", Severity.Error);
+            Snackbar.Add($"Error receiving lines: {ex.Message}", Severity.Error);
             await LoadData();
         }
     }
@@ -222,6 +337,37 @@ else
         }
     }
 
+    private async Task DeletePo()
+    {
+        if (po == null) return;
+
+        var confirm = await DialogService.ShowMessageBox(
+            "Delete Purchase Order",
+            $"Permanently delete PO {po.PoNumber}? This will remove the PO and all its line items. This cannot be undone.",
+            yesText: "Delete", cancelText: "Cancel");
+
+        if (confirm != true) return;
+
+        try
+        {
+            var poNumber = po.PoNumber;
+            DbContext.OutboundPurchaseOrders.Remove(po);
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"PO {poNumber} deleted.", Severity.Success);
+
+            // Close this tab
+            var activeTab = TabManager.ActiveTab;
+            if (activeTab != null)
+                TabManager.CloseTab(activeTab.Id);
+        }
+        catch (Exception ex)
+        {
+            DbContext.ChangeTracker.Clear();
+            Snackbar.Add($"Error deleting PO: {ex.Message}", Severity.Error);
+            await LoadData();
+        }
+    }
+
     private async Task DownloadPdf()
     {
         if (po == null) return;
@@ -236,7 +382,7 @@ else
         };
         TabManager.OpenTab($"Drill Down: {line.ToolCode}",
             Icons.Material.Filled.ZoomIn,
-            typeof(Pages.KanbanDrillDown),
+            typeof(Pages.ToolDrillDown),
             parameters,
             singleton: false);
     }
@@ -256,6 +402,7 @@ else
         "Material Received" => Color.Info,
         "Soft Turning(In House)" => Color.Primary,
         "Soft Turning(Blades)" => Color.Primary,
+        "HT Needed" => Color.Secondary,
         "Heat Treat" => Color.Secondary,
         "Hard Turning" => Color.Tertiary,
         "Finishing" => Color.Dark,

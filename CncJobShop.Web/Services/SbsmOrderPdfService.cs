@@ -50,16 +50,11 @@ namespace CncJobShop.Web.Services
                             });
                         });
 
-                        // PO# and WO# centered
-                        col.Item().PaddingTop(10).AlignCenter().Row(r =>
+                        // PO# centered
+                        col.Item().PaddingTop(10).PaddingBottom(6).AlignCenter().Row(r =>
                         {
                             r.AutoItem().Text("PO#  ").FontSize(11).Bold();
                             r.AutoItem().Text(model.PoNumber).FontSize(11);
-                        });
-                        col.Item().PaddingBottom(6).AlignCenter().Row(r =>
-                        {
-                            r.AutoItem().Text("WO#  ").FontSize(11).Bold();
-                            r.AutoItem().Text(model.WoNumber).FontSize(11);
                         });
 
                         // Date and From on the left
@@ -79,12 +74,12 @@ namespace CncJobShop.Web.Services
                         {
                             table.ColumnsDefinition(columns =>
                             {
+                                columns.RelativeColumn(2);    // Delivery
+                                columns.ConstantColumn(100);  // WO #
                                 columns.ConstantColumn(55);   // Pieces
-                                columns.ConstantColumn(65);   // WO #
                                 columns.ConstantColumn(55);   // Grade
                                 columns.RelativeColumn(2);    // Size
                                 columns.RelativeColumn(2);    // Length
-                                columns.RelativeColumn(2);    // Delivery
                             });
 
                             static IContainer CellStyle(IContainer c) =>
@@ -99,12 +94,12 @@ namespace CncJobShop.Web.Services
                             // Header row
                             table.Header(header =>
                             {
-                                header.Cell().Element(HeaderStyle).Text("Pieces").Bold().FontSize(10);
+                                header.Cell().Element(HeaderStyle).Text("Delivery").Bold().FontSize(10);
                                 header.Cell().Element(HeaderStyle).Text("WO #").Bold().FontSize(10);
+                                header.Cell().Element(HeaderStyle).Text("Pieces").Bold().FontSize(10);
                                 header.Cell().Element(HeaderStyle).Text("Grade").Bold().FontSize(10);
                                 header.Cell().Element(HeaderStyle).Text("Size").Bold().FontSize(10);
                                 header.Cell().Element(HeaderStyle).Text("Length").Bold().FontSize(10);
-                                header.Cell().Element(HeaderStyle).Text("Delivery").Bold().FontSize(10);
                             });
 
                             // Data rows + empty fill rows
@@ -113,12 +108,12 @@ namespace CncJobShop.Web.Services
                                 if (i < model.Lines.Count)
                                 {
                                     var line = model.Lines[i];
-                                    table.Cell().Element(CellStyle).Text(line.Pieces.ToString()).FontSize(10);
+                                    table.Cell().Element(CellStyle).Text("").FontSize(10); // Delivery (empty)
                                     table.Cell().Element(CellStyle).Text(line.WoLineNumber).FontSize(10);
+                                    table.Cell().Element(CellStyle).Text(line.Pieces.ToString()).FontSize(10);
                                     table.Cell().Element(CellStyle).Text(line.Grade).FontSize(10);
                                     table.Cell().Element(CellStyle).Text(line.Size).FontSize(10);
                                     table.Cell().Element(CellStyle).Text(line.Length).FontSize(10);
-                                    table.Cell().Element(CellStyle).Text("").FontSize(10); // Delivery (empty)
                                 }
                                 else
                                 {

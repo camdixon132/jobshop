@@ -72,7 +72,7 @@ app.MapRazorComponents<CncJobShop.Web.Components.App>()
 // Serve master tool documents by ID
 app.MapGet("/api/documents/{id:int}", async (int id, ApplicationDbContext db) =>
 {
-    var doc = await db.MasterToolDocuments.FindAsync(id);
+    var doc = await db.ToolDocuments.FindAsync(id);
     if (doc == null || !File.Exists(doc.FilePath))
         return Results.NotFound();
 
@@ -111,27 +111,7 @@ app.MapPost("/api/blades-po", async (int[] workOrderIds, ApplicationDbContext db
     var poNumber = first.QbJobNumber ?? first.WoParent ?? "";
     var woParent = first.WoParent ?? "";
 
-    // Batch lookup: ToolCode → MasterTool
-    // PartNumbers may differ from ToolCodes (e.g. ToolCode="P20160WD", PartNumber="p20160wd3")
-    // so we match where PartNumber starts with ToolCode (case-insensitive)
-    var toolCodes = workOrders
-        .Where(wo => wo.Tool != null)
-        .Select(wo => wo.Tool.ToolCode.Trim())
-        .Distinct()
-        .ToList();
-
-    // Load candidate MasterTools where PartNumber starts with any of our ToolCodes
-    var allCandidates = await db.MasterTools.ToListAsync();
-    var masterToolLookup = new Dictionary<string, MasterTool>(StringComparer.OrdinalIgnoreCase);
-    foreach (var tc in toolCodes)
-    {
-        var match = allCandidates.FirstOrDefault(mt =>
-            mt.PartNumber.Trim().StartsWith(tc, StringComparison.OrdinalIgnoreCase));
-        if (match != null)
-            masterToolLookup[tc] = match;
-    }
-
-    // Build model
+    // Build model — spec data is now directly on the Tool entity
     var model = new BladesPurchaseOrderModel
     {
         PoNumber = poNumber,
@@ -139,16 +119,17 @@ app.MapPost("/api/blades-po", async (int[] workOrderIds, ApplicationDbContext db
         Date = DateTime.Now,
         Lines = workOrders.Select(wo =>
         {
-            var toolCode = wo.Tool?.ToolCode?.Trim() ?? "";
-            masterToolLookup.TryGetValue(toolCode, out var mt);
+            var itemPart = (wo.Tool?.IsKanban == true && !string.IsNullOrEmpty(wo.Tool?.QbJobNumber))
+                ? $"{wo.Tool.QbJobNumber}{wo.WorkOrderNumber}"
+                : wo.WorkOrderNumber;
             return new BladesPurchaseOrderLine
             {
-                WorkOrderNumber = wo.WorkOrderNumber,
+                WorkOrderNumber = itemPart,
                 Quantity = wo.QuantityPlanned,
-                ToolCode = toolCode,
-                DieType = mt?.DieType ?? "",
-                SteamGrooveCount = mt?.SteamGrooveCount,
-                Revision = mt?.Revision ?? ""
+                ToolCode = wo.Tool?.ToolCode?.Trim() ?? "",
+                DieType = wo.Tool?.DieType ?? "",
+                SteamGrooveCount = wo.Tool?.SteamGrooveCount,
+                Revision = wo.Tool?.Revision ?? ""
             };
         }).ToList()
     };
@@ -183,24 +164,7 @@ app.MapPost("/api/sbsm-po", async (int[] workOrderIds, ApplicationDbContext db) 
     var woNumber = woParent.StartsWith("W", StringComparison.OrdinalIgnoreCase)
         ? woParent.Substring(1) : woParent;
 
-    // Batch lookup: ToolCode → MasterTool (starts-with, case-insensitive)
-    var toolCodes = workOrders
-        .Where(wo => wo.Tool != null)
-        .Select(wo => wo.Tool.ToolCode.Trim())
-        .Distinct()
-        .ToList();
-
-    var allCandidates = await db.MasterTools.ToListAsync();
-    var masterToolLookup = new Dictionary<string, MasterTool>(StringComparer.OrdinalIgnoreCase);
-    foreach (var tc in toolCodes)
-    {
-        var match = allCandidates.FirstOrDefault(mt =>
-            mt.PartNumber.Trim().StartsWith(tc, StringComparison.OrdinalIgnoreCase));
-        if (match != null)
-            masterToolLookup[tc] = match;
-    }
-
-    // Build model
+    // Build model — spec data is now directly on the Tool entity
     var model = new SbsmOrderModel
     {
         PoNumber = poNumber,
@@ -209,23 +173,28 @@ app.MapPost("/api/sbsm-po", async (int[] workOrderIds, ApplicationDbContext db) 
         DeliveryDate = workOrders.Where(wo => wo.DueDate.HasValue).Select(wo => wo.DueDate).FirstOrDefault(),
         Lines = workOrders.Select(wo =>
         {
-            var toolCode = wo.Tool?.ToolCode?.Trim() ?? "";
-            masterToolLookup.TryGetValue(toolCode, out var mt);
-
             // Format Size as X.XXX" Dia.  and Length as X.XXX"
-            var size = mt?.StockOd != null ? $"{FormatFraction(mt.StockOd.Value)}\" Dia." : "";
-            var length = mt?.StockLength != null ? $"{FormatFraction(mt.StockLength.Value)}\"" : "";
+            var size = wo.Tool?.StockOd != null ? $"{FormatFraction(wo.Tool.StockOd.Value)}\" Dia." : "";
+            var length = wo.Tool?.StockLength != null ? $"{FormatFraction(wo.Tool.StockLength.Value)}\"" : "";
 
-            // WO line number: strip WoParent prefix (e.g. "W120-1" → "120-1")
-            var woLine = wo.WorkOrderNumber;
-            if (!string.IsNullOrEmpty(woParent) && woLine.StartsWith(woParent + "-", StringComparison.OrdinalIgnoreCase))
-                woLine = woNumber + "-" + woLine.Substring(woParent.Length + 1);
+            // For kanban orders: QB Number + WO#, otherwise strip WoParent prefix
+            string woLine;
+            if (wo.Tool?.IsKanban == true && !string.IsNullOrEmpty(wo.Tool?.QbJobNumber))
+            {
+                woLine = $"{wo.Tool.QbJobNumber}{wo.WorkOrderNumber}";
+            }
+            else
+            {
+                woLine = wo.WorkOrderNumber;
+                if (!string.IsNullOrEmpty(woParent) && woLine.StartsWith(woParent + "-", StringComparison.OrdinalIgnoreCase))
+                    woLine = woNumber + "-" + woLine.Substring(woParent.Length + 1);
+            }
 
             return new SbsmOrderLine
             {
                 Pieces = wo.QuantityPlanned,
                 WoLineNumber = woLine,
-                Grade = mt?.MaterialType ?? "H13",
+                Grade = wo.Tool?.MaterialType ?? "H13",
                 Size = size,
                 Length = length
             };

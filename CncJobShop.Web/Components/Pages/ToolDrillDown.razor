@@ -22,8 +22,13 @@ else if (tool == null)
 }
 else
 {
-    <MudText Typo="Typo.h5" GutterBottom="true">@tool.PartNumber @(tool.Revision != null ? $"Rev {tool.Revision}" : "")</MudText>
+    <MudText Typo="Typo.h5" GutterBottom="true">@tool.ToolCode — @tool.Description</MudText>
     <MudStack Row="true" Spacing="4" Class="mb-2" Wrap="Wrap.Wrap">
+        <MudText Typo="Typo.body2"><strong>Kanban:</strong> @(tool.IsKanban ? "Yes" : "No")</MudText>
+        @if (!string.IsNullOrEmpty(tool.Revision))
+        {
+            <MudText Typo="Typo.body2"><strong>Rev:</strong> @tool.Revision</MudText>
+        }
         <MudText Typo="Typo.body2"><strong>Die Type:</strong> @(tool.DieType ?? "—")</MudText>
         <MudText Typo="Typo.body2"><strong>Type:</strong> @(tool.Type ?? "—")</MudText>
         <MudText Typo="Typo.body2"><strong>Material:</strong> @tool.MaterialType</MudText>
@@ -37,44 +42,99 @@ else
         }
     </MudStack>
 
-    @* Dimensions card *@
-    <MudText Typo="Typo.h6" Class="mt-4 mb-2">Dimensions & Stock</MudText>
-    <MudGrid Class="mb-4">
-        <MudItem xs="12">
-            <MudPaper Class="pa-3">
-                <MudStack Row="true" Spacing="4" Justify="Justify.SpaceEvenly" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
-                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">Finish OD (mm)</MudText>
-                        <MudText Typo="Typo.h6">@(tool.FinishOdMm.HasValue ? $"{tool.FinishOdMm.Value:F3}" : "—")</MudText>
+    @* Kanban section *@
+    @if (tool.IsKanban)
+    {
+        <MudText Typo="Typo.h6" Color="Color.Primary" Class="mt-4 mb-2">Kanban</MudText>
+        <MudDivider Class="mb-3" />
+
+        <MudStack Row="true" Spacing="4" Class="mb-3" Wrap="Wrap.Wrap">
+            <MudText Typo="Typo.body2"><strong>GKN Job #:</strong> @(tool.JobNumber ?? "—")</MudText>
+            <MudText Typo="Typo.body2"><strong>QB Job #:</strong> @(tool.QbJobNumber ?? "—")</MudText>
+        </MudStack>
+        <MudGrid Class="mb-4">
+            <MudItem xs="12">
+                <MudPaper Class="pa-3">
+                    <MudStack Row="true" Spacing="4" Justify="Justify.SpaceEvenly" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Min</MudText>
+                            <MudText Typo="Typo.h6">@tool.MinStockPolicy</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Max</MudText>
+                            <MudText Typo="Typo.h6">@tool.MaxStock</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">In Process</MudText>
+                            <MudText Typo="Typo.h6">@summary.InProcess</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Inventory</MudText>
+                            <MudText Typo="Typo.h6">@summary.Inventory</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Milk Run</MudText>
+                            <MudText Typo="Typo.h6">@summary.MilkRun</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Released</MudText>
+                            <MudText Typo="Typo.h6">@summary.Released</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">In House</MudText>
+                            <MudText Typo="Typo.h6" Color="@indicatorColor">@summary.InHouse</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Shipped</MudText>
+                            <MudText Typo="Typo.h6">@summary.Shipped</MudText>
+                        </MudStack>
                     </MudStack>
-                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">Finish Length (mm)</MudText>
-                        <MudText Typo="Typo.h6">@(tool.FinishLengthMm.HasValue ? $"{tool.FinishLengthMm.Value:F3}" : "—")</MudText>
+                </MudPaper>
+            </MudItem>
+        </MudGrid>
+    }
+
+    @* Dimensions & Stock *@
+    @if (tool.FinishOdMm.HasValue || tool.FinishLengthMm.HasValue)
+    {
+        <MudText Typo="Typo.h6" Class="mt-4 mb-2">Dimensions & Stock</MudText>
+        <MudGrid Class="mb-4">
+            <MudItem xs="12">
+                <MudPaper Class="pa-3">
+                    <MudStack Row="true" Spacing="4" Justify="Justify.SpaceEvenly" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Finish OD (mm)</MudText>
+                            <MudText Typo="Typo.h6">@(tool.FinishOdMm.HasValue ? $"{tool.FinishOdMm.Value:F3}" : "—")</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Finish Length (mm)</MudText>
+                            <MudText Typo="Typo.h6">@(tool.FinishLengthMm.HasValue ? $"{tool.FinishLengthMm.Value:F3}" : "—")</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Finish OD (in)</MudText>
+                            <MudText Typo="Typo.h6">@(tool.FinishOdIn.HasValue ? $"{tool.FinishOdIn.Value:F4}" : "—")</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Finish Length (in)</MudText>
+                            <MudText Typo="Typo.h6">@(tool.FinishLengthIn.HasValue ? $"{tool.FinishLengthIn.Value:F4}" : "—")</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Stock OD</MudText>
+                            <MudText Typo="Typo.h6" Color="Color.Primary">@(tool.StockOd.HasValue ? $"{tool.StockOd.Value:F3}" : "—")</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Stock Length</MudText>
+                            <MudText Typo="Typo.h6" Color="Color.Primary">@(tool.StockLength.HasValue ? $"{tool.StockLength.Value:F3}" : "—")</MudText>
+                        </MudStack>
+                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">Stock Weight</MudText>
+                            <MudText Typo="Typo.h6" Color="Color.Primary">@(tool.StockWeight.HasValue ? $"{tool.StockWeight.Value:F0} lbs" : "—")</MudText>
+                        </MudStack>
                     </MudStack>
-                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">Finish OD (in)</MudText>
-                        <MudText Typo="Typo.h6">@(tool.FinishOdIn.HasValue ? $"{tool.FinishOdIn.Value:F4}" : "—")</MudText>
-                    </MudStack>
-                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">Finish Length (in)</MudText>
-                        <MudText Typo="Typo.h6">@(tool.FinishLengthIn.HasValue ? $"{tool.FinishLengthIn.Value:F4}" : "—")</MudText>
-                    </MudStack>
-                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">Stock OD</MudText>
-                        <MudText Typo="Typo.h6" Color="Color.Primary">@(tool.StockOd.HasValue ? $"{tool.StockOd.Value:F3}" : "—")</MudText>
-                    </MudStack>
-                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">Stock Length</MudText>
-                        <MudText Typo="Typo.h6" Color="Color.Primary">@(tool.StockLength.HasValue ? $"{tool.StockLength.Value:F3}" : "—")</MudText>
-                    </MudStack>
-                    <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">Stock Weight</MudText>
-                        <MudText Typo="Typo.h6" Color="Color.Primary">@(tool.StockWeight.HasValue ? $"{tool.StockWeight.Value:F0} lbs" : "—")</MudText>
-                    </MudStack>
-                </MudStack>
-            </MudPaper>
-        </MudItem>
-    </MudGrid>
+                </MudPaper>
+            </MudItem>
+        </MudGrid>
+    }
 
     @* Price Breaks *@
     <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mt-4 mb-2">
@@ -168,7 +228,7 @@ else
         </MudStack>
     </MudPaper>
 
-    @* Quote Info *@
+    @* Quote Information *@
     <MudText Typo="Typo.h6" Class="mt-4 mb-2">Quote Information</MudText>
     <MudPaper Class="pa-3 mb-4">
         <MudStack Row="true" Spacing="6" Wrap="Wrap.Wrap">
@@ -271,63 +331,14 @@ else
         </MudSimpleTable>
     }
 
-    @* ── Cross-Reference: Kanban Data ── *@
-    @if (kanbanTool != null)
+    @* Kanban-specific sections *@
+    @if (tool.IsKanban)
     {
         <MudDivider Class="my-6" />
-        <MudText Typo="Typo.h5" GutterBottom="true" Color="Color.Primary">Kanban Data</MudText>
-        <MudText Typo="Typo.subtitle1" GutterBottom="true">@kanbanTool.ToolCode — @kanbanTool.Description</MudText>
-
-        <MudStack Row="true" Spacing="4" Class="mb-2">
-            <MudText Typo="Typo.body2"><strong>GKN Job #:</strong> @(kanbanTool.JobNumber ?? "—")</MudText>
-            <MudText Typo="Typo.body2"><strong>QB Job #:</strong> @(kanbanTool.QbJobNumber ?? "—")</MudText>
-        </MudStack>
-
-        @* Summary cards *@
-        <MudGrid Class="mb-4">
-            <MudItem xs="12">
-                <MudPaper Class="pa-3">
-                    <MudStack Row="true" Spacing="4" Justify="Justify.SpaceEvenly" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
-                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">Min</MudText>
-                            <MudText Typo="Typo.h6">@kanbanTool.MinStockPolicy</MudText>
-                        </MudStack>
-                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">Max</MudText>
-                            <MudText Typo="Typo.h6">@kanbanTool.MaxStock</MudText>
-                        </MudStack>
-                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">In Process</MudText>
-                            <MudText Typo="Typo.h6">@kanbanSummary.InProcess</MudText>
-                        </MudStack>
-                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">Inventory</MudText>
-                            <MudText Typo="Typo.h6">@kanbanSummary.Inventory</MudText>
-                        </MudStack>
-                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">Milk Run</MudText>
-                            <MudText Typo="Typo.h6">@kanbanSummary.MilkRun</MudText>
-                        </MudStack>
-                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">Released</MudText>
-                            <MudText Typo="Typo.h6">@kanbanSummary.Released</MudText>
-                        </MudStack>
-                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">In House</MudText>
-                            <MudText Typo="Typo.h6" Color="@kbIndicatorColor">@kanbanSummary.InHouse</MudText>
-                        </MudStack>
-                        <MudStack Spacing="0" AlignItems="AlignItems.Center">
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">Shipped</MudText>
-                            <MudText Typo="Typo.h6">@kanbanSummary.Shipped</MudText>
-                        </MudStack>
-                    </MudStack>
-                </MudPaper>
-            </MudItem>
-        </MudGrid>
 
         @* Active Work Orders *@
         <MudText Typo="Typo.h6" Class="mt-4 mb-2">Active Work Orders</MudText>
-        @if (kbActiveWorkOrders.Count == 0)
+        @if (activeWorkOrders.Count == 0)
         {
             <MudAlert Severity="Severity.Info" Dense="true">No active work orders.</MudAlert>
         }
@@ -345,7 +356,7 @@ else
                     </tr>
                 </thead>
                 <tbody>
-                    @foreach (var wo in kbActiveWorkOrders)
+                    @foreach (var wo in activeWorkOrders)
                     {
                         <tr>
                             <td>@wo.WorkOrderNumber</td>
@@ -362,7 +373,7 @@ else
 
         @* Inventory *@
         <MudText Typo="Typo.h6" Class="mt-4 mb-2">Inventory</MudText>
-        @if (kbInventoryLines.Count == 0)
+        @if (inventoryLines.Count == 0)
         {
             <MudAlert Severity="Severity.Info" Dense="true">No inventory on hand.</MudAlert>
         }
@@ -378,7 +389,7 @@ else
                     </tr>
                 </thead>
                 <tbody>
-                    @foreach (var inv in kbInventoryLines)
+                    @foreach (var inv in inventoryLines)
                     {
                         <tr>
                             <td>@inv.SourceWorkOrderNumber</td>
@@ -393,7 +404,7 @@ else
 
         @* Open Releases *@
         <MudText Typo="Typo.h6" Class="mt-4 mb-2">Open Releases</MudText>
-        @if (kbOpenReleaseLines.Count == 0)
+        @if (openReleaseLines.Count == 0)
         {
             <MudAlert Severity="Severity.Info" Dense="true">No open releases.</MudAlert>
         }
@@ -411,7 +422,7 @@ else
                     </tr>
                 </thead>
                 <tbody>
-                    @foreach (var rl in kbOpenReleaseLines)
+                    @foreach (var rl in openReleaseLines)
                     {
                         <tr>
                             <td>@rl.Release.ReleaseNumber</td>
@@ -428,7 +439,7 @@ else
 
         @* Milk Run (Staged) *@
         <MudText Typo="Typo.h6" Class="mt-4 mb-2">Milk Run (Staged)</MudText>
-        @if (kbMilkRunItems.Count == 0)
+        @if (milkRunItems.Count == 0)
         {
             <MudAlert Severity="Severity.Info" Dense="true">No items staged.</MudAlert>
         }
@@ -444,7 +455,7 @@ else
                     </tr>
                 </thead>
                 <tbody>
-                    @foreach (var mr in kbMilkRunItems)
+                    @foreach (var mr in milkRunItems)
                     {
                         <tr>
                             <td>@mr.WorkOrderNumber</td>
@@ -459,7 +470,7 @@ else
 
         @* Shipment History *@
         <MudText Typo="Typo.h6" Class="mt-4 mb-2">Shipment History</MudText>
-        @if (kbShipEvents.Count == 0)
+        @if (shipEvents.Count == 0)
         {
             <MudAlert Severity="Severity.Info" Dense="true">No shipments recorded.</MudAlert>
         }
@@ -477,7 +488,7 @@ else
                     </tr>
                 </thead>
                 <tbody>
-                    @foreach (var ev in kbShipEvents)
+                    @foreach (var ev in shipEvents)
                     {
                         <tr>
                             <td>@ev.Timestamp.ToString("MM/dd/yyyy")</td>
@@ -496,24 +507,24 @@ else
 
 @code {
     [Parameter]
-    public int MasterToolId { get; set; }
+    public int ToolId { get; set; }
 
-    private MasterTool? tool;
+    private Tool? tool;
     private MaterialType? material;
-    private List<MasterToolPriceBreak> priceBreaks = new();
-    private List<MasterToolDocument> documents = new();
+    private ToolSummary summary = new();
+    private Color indicatorColor = Color.Default;
     private bool loading = true;
     private bool uploading = false;
 
-    // Cross-reference: Kanban data
-    private Tool? kanbanTool;
-    private ToolSummary kanbanSummary = new();
-    private Color kbIndicatorColor = Color.Default;
-    private List<WorkOrder> kbActiveWorkOrders = new();
-    private List<InventoryLine> kbInventoryLines = new();
-    private List<ReleaseLineItem> kbOpenReleaseLines = new();
-    private List<MilkRunItem> kbMilkRunItems = new();
-    private List<WOFlowEvent> kbShipEvents = new();
+    private List<ToolPriceBreak> priceBreaks = new();
+    private List<ToolDocument> documents = new();
+
+    // Kanban-specific data
+    private List<WorkOrder> activeWorkOrders = new();
+    private List<InventoryLine> inventoryLines = new();
+    private List<ReleaseLineItem> openReleaseLines = new();
+    private List<MilkRunItem> milkRunItems = new();
+    private List<WOFlowEvent> shipEvents = new();
 
     protected override async Task OnInitializedAsync()
     {
@@ -525,68 +536,73 @@ else
         loading = true;
         try
         {
-            tool = await DbContext.MasterTools
-                .Include(mt => mt.PriceBreaks)
-                .Include(mt => mt.Documents)
-                .FirstOrDefaultAsync(mt => mt.Id == MasterToolId);
+            tool = await DbContext.Tools
+                .Include(t => t.PriceBreaks)
+                .Include(t => t.Documents)
+                .FirstOrDefaultAsync(t => t.Id == ToolId);
 
-            if (tool != null)
+            if (tool == null) return;
+
+            priceBreaks = tool.PriceBreaks.ToList();
+            documents = tool.Documents.ToList();
+
+            material = await DbContext.MaterialTypes
+                .FirstOrDefaultAsync(m => m.Name == tool.MaterialType);
+
+            if (tool.IsKanban)
             {
-                priceBreaks = tool.PriceBreaks.ToList();
-                documents = tool.Documents.ToList();
+                activeWorkOrders = await DbContext.WorkOrders
+                    .Where(wo => wo.ToolId == ToolId && wo.Status == "ACTIVE")
+                    .OrderBy(wo => wo.CreatedDate)
+                    .ToListAsync();
 
-                material = await DbContext.MaterialTypes
-                    .FirstOrDefaultAsync(m => m.Name == tool.MaterialType);
+                inventoryLines = await DbContext.InventoryLines
+                    .Where(il => il.ToolId == ToolId)
+                    .OrderBy(il => il.InvTimestamp)
+                    .ToListAsync();
 
-                // Cross-reference: find matching Kanban Tool (client-side eval
-                // because StartsWith(col, OrdinalIgnoreCase) can't translate to SQL)
-                var allTools = await DbContext.Tools.ToListAsync();
-                kanbanTool = allTools.FirstOrDefault(t =>
-                    tool.PartNumber.Trim().StartsWith(t.ToolCode.Trim(), StringComparison.OrdinalIgnoreCase));
-                if (kanbanTool != null)
-                {
-                    kbActiveWorkOrders = await DbContext.WorkOrders
-                        .Where(wo => wo.ToolId == kanbanTool.Id && wo.Status == "ACTIVE")
-                        .OrderBy(wo => wo.CreatedDate).ToListAsync();
-                    kbInventoryLines = await DbContext.InventoryLines
-                        .Where(il => il.ToolId == kanbanTool.Id)
-                        .OrderBy(il => il.InvTimestamp).ToListAsync();
-                    kbOpenReleaseLines = await DbContext.ReleaseLineItems
-                        .Include(rli => rli.Release).ThenInclude(r => r.PurchaseOrder)
-                        .Where(rli => rli.ToolId == kanbanTool.Id &&
-                            (rli.Release.Status == "OPEN" || rli.Release.Status == "PARTIAL"))
-                        .OrderBy(rli => rli.Release.DueDate).ToListAsync();
-                    kbMilkRunItems = await DbContext.MilkRunItems
-                        .Include(m => m.ReleaseLineItem).ThenInclude(rli => rli.Release)
-                        .Where(m => m.ToolId == kanbanTool.Id && m.Status == "QUEUED")
-                        .OrderBy(m => m.StagedDate).ToListAsync();
-                    kbShipEvents = await DbContext.WOFlowEvents
-                        .Where(e => e.ToolId == kanbanTool.Id && e.EventType == "Ship")
-                        .OrderByDescending(e => e.Timestamp).ToListAsync();
+                openReleaseLines = await DbContext.ReleaseLineItems
+                    .Include(rli => rli.Release)
+                        .ThenInclude(r => r.PurchaseOrder)
+                    .Where(rli => rli.ToolId == ToolId &&
+                        (rli.Release.Status == "OPEN" || rli.Release.Status == "PARTIAL"))
+                    .OrderBy(rli => rli.Release.DueDate)
+                    .ToListAsync();
 
-                    // Hydrate calculated properties
-                    await KanbanCalculator.HydrateWorkOrders(DbContext, kbActiveWorkOrders);
-                    await KanbanCalculator.HydrateInventoryLines(DbContext, kbInventoryLines);
-                    await KanbanCalculator.HydrateReleaseLineItems(DbContext, kbOpenReleaseLines);
+                milkRunItems = await DbContext.MilkRunItems
+                    .Include(m => m.ReleaseLineItem)
+                        .ThenInclude(rli => rli.Release)
+                    .Where(m => m.ToolId == ToolId && m.Status == "QUEUED")
+                    .OrderBy(m => m.StagedDate)
+                    .ToListAsync();
 
-                    // Build summary
-                    var summaries = await KanbanCalculator.HydrateToolSummaries(DbContext);
-                    kanbanSummary = summaries.GetValueOrDefault(kanbanTool.Id, new ToolSummary());
+                shipEvents = await DbContext.WOFlowEvents
+                    .Where(e => e.ToolId == ToolId && e.EventType == "Ship")
+                    .OrderByDescending(e => e.Timestamp)
+                    .ToListAsync();
 
-                    // Indicator color
-                    if (kanbanSummary.InHouse < kanbanSummary.Released)
-                        kbIndicatorColor = Color.Error;
-                    else if (!kanbanTool.IsOrderPolicy() && kanbanTool.GetNumericMinStock() > 0 &&
-                             kanbanSummary.InHouse < kanbanSummary.Released + kanbanTool.GetNumericMinStock())
-                        kbIndicatorColor = Color.Warning;
-                    else
-                        kbIndicatorColor = Color.Default;
-                }
+                // Hydrate calculated properties
+                await KanbanCalculator.HydrateWorkOrders(DbContext, activeWorkOrders);
+                await KanbanCalculator.HydrateInventoryLines(DbContext, inventoryLines);
+                await KanbanCalculator.HydrateReleaseLineItems(DbContext, openReleaseLines);
+
+                // Build summary
+                var summaries = await KanbanCalculator.HydrateToolSummaries(DbContext);
+                summary = summaries.GetValueOrDefault(ToolId, new ToolSummary());
+
+                // Indicator
+                if (summary.InHouse < summary.Released)
+                    indicatorColor = Color.Error;
+                else if (!tool.IsOrderPolicy() && tool.GetNumericMinStock() > 0 &&
+                         summary.InHouse < summary.Released + tool.GetNumericMinStock())
+                    indicatorColor = Color.Warning;
+                else
+                    indicatorColor = Color.Default;
             }
         }
         catch (Exception ex)
         {
-            Snackbar.Add($"Error loading tool data: {ex.Message}", Severity.Error);
+            Snackbar.Add($"Error loading drill-down data: {ex.Message}", Severity.Error);
         }
         finally
         {
@@ -596,18 +612,18 @@ else
 
     private async Task AddPriceBreak()
     {
-        var pb = new MasterToolPriceBreak { MasterToolId = MasterToolId };
+        var pb = new ToolPriceBreak { ToolId = ToolId };
         var parameters = new DialogParameters { ["PriceBreak"] = pb };
         var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
 
         var dialog = await DialogService.ShowAsync<PriceBreakDialog>("Add Price Break", parameters, options);
         var result = await dialog.Result;
 
-        if (!result.Canceled && result.Data is MasterToolPriceBreak newPb)
+        if (!result.Canceled && result.Data is ToolPriceBreak newPb)
         {
             try
             {
-                DbContext.MasterToolPriceBreaks.Add(newPb);
+                DbContext.ToolPriceBreaks.Add(newPb);
                 await DbContext.SaveChangesAsync();
                 Snackbar.Add("Price break added!", Severity.Success);
                 await LoadData();
@@ -619,7 +635,7 @@ else
         }
     }
 
-    private async Task EditPriceBreak(MasterToolPriceBreak pb)
+    private async Task EditPriceBreak(ToolPriceBreak pb)
     {
         var parameters = new DialogParameters { ["PriceBreak"] = pb };
         var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
@@ -642,7 +658,7 @@ else
         }
     }
 
-    private async Task DeletePriceBreak(MasterToolPriceBreak pb)
+    private async Task DeletePriceBreak(ToolPriceBreak pb)
     {
         bool? confirm = await DialogService.ShowMessageBox(
             "Confirm Delete",
@@ -654,7 +670,7 @@ else
         {
             try
             {
-                DbContext.MasterToolPriceBreaks.Remove(pb);
+                DbContext.ToolPriceBreaks.Remove(pb);
                 await DbContext.SaveChangesAsync();
                 Snackbar.Add("Price break deleted!", Severity.Success);
                 await LoadData();
@@ -675,20 +691,17 @@ else
 
         try
         {
-            // Save to ToolDocuments/{PartNumber}/ folder
             var contentRoot = Env.ContentRootPath;
             var kanbanRoot = Directory.GetParent(contentRoot)?.FullName ?? contentRoot;
-            var docFolder = Path.Combine(kanbanRoot, "ToolDocuments", tool.PartNumber);
+            var docFolder = Path.Combine(kanbanRoot, "ToolDocuments", tool.ToolCode);
             Directory.CreateDirectory(docFolder);
 
             var filePath = Path.Combine(docFolder, file.Name);
 
-            // Save the file (max 50MB)
             await using var stream = file.OpenReadStream(maxAllowedSize: 50 * 1024 * 1024);
             await using var fs = new FileStream(filePath, FileMode.Create);
             await stream.CopyToAsync(fs);
 
-            // Determine document type from extension
             var ext = Path.GetExtension(file.Name).ToLowerInvariant();
             var docType = ext switch
             {
@@ -699,16 +712,16 @@ else
                 _ => "Other"
             };
 
-            var doc = new MasterToolDocument
+            var doc = new ToolDocument
             {
-                MasterToolId = MasterToolId,
+                ToolId = ToolId,
                 FileName = file.Name,
                 FilePath = filePath,
                 DocumentType = docType,
                 UploadDate = DateTime.UtcNow
             };
 
-            DbContext.MasterToolDocuments.Add(doc);
+            DbContext.ToolDocuments.Add(doc);
             await DbContext.SaveChangesAsync();
             Snackbar.Add($"File '{file.Name}' attached!", Severity.Success);
             await LoadData();
@@ -724,13 +737,13 @@ else
         }
     }
 
-    private void OpenDocument(MasterToolDocument doc)
+    private void OpenDocument(ToolDocument doc)
     {
         var url = $"{Navigation.BaseUri}api/documents/{doc.Id}";
         Navigation.NavigateTo(url, forceLoad: true);
     }
 
-    private async Task DeleteDocument(MasterToolDocument doc)
+    private async Task DeleteDocument(ToolDocument doc)
     {
         bool? confirm = await DialogService.ShowMessageBox(
             "Confirm Delete",
@@ -742,7 +755,7 @@ else
         {
             try
             {
-                DbContext.MasterToolDocuments.Remove(doc);
+                DbContext.ToolDocuments.Remove(doc);
                 await DbContext.SaveChangesAsync();
                 Snackbar.Add("Document removed!", Severity.Success);
                 await LoadData();

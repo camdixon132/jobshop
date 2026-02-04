@@ -8,6 +8,7 @@
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
 @inject TabManager TabManager
+@inject IJSRuntime JSRuntime
 @rendermode InteractiveServer
 
 <PageTitle>Master Tool List</PageTitle>
@@ -21,7 +22,7 @@
             <MudTextField T="string"
                           Value="@searchString"
                           ValueChanged="@((string s) => { searchString = s; FilterTools(); })"
-                          Placeholder="Search part number, type..."
+                          Placeholder="Search tool code, type..."
                           Adornment="Adornment.Start"
                           AdornmentIcon="@Icons.Material.Filled.Search"
                           IconSize="Size.Medium"
@@ -52,18 +53,38 @@
         </MudButton>
     </MudStack>
 
-    <MudDataGrid T="MasterTool"
+    <MudDataGrid T="Tool"
                  Items="@filteredTools"
                  Dense="true"
                  Hover="true"
                  Loading="@loading"
                  ReadOnly="true"
                  RowsPerPage="100"
-                 RowClick="OnRowClick">
+                 RowClick="OnRowClick"
+                 FixedHeader="true"
+                 Height="calc(100vh - 260px)">
 
         <Columns>
-            <PropertyColumn Property="x => x.PartNumber" Title="Part Number" />
+            <PropertyColumn Property="x => x.ToolCode" Title="Tool Code" />
             <PropertyColumn Property="x => x.Revision" Title="Rev" />
+
+            <TemplateColumn Title="BP" Sortable="false" Filterable="false">
+                <CellTemplate>
+                    @{
+                        var bp = context.Item.Documents?.FirstOrDefault(d => d.DocumentType == "Blueprint");
+                    }
+                    @if (bp != null)
+                    {
+                        <MudTooltip Text="@bp.FileName">
+                            <MudIconButton Icon="@Icons.Material.Filled.Description"
+                                           Size="Size.Small"
+                                           Color="Color.Default"
+                                           OnClick="@(() => OpenBlueprint(bp.Id))" />
+                        </MudTooltip>
+                    }
+                </CellTemplate>
+            </TemplateColumn>
+
             <PropertyColumn Property="x => x.DieType" Title="Die Type" />
             <PropertyColumn Property="x => x.MaterialType" Title="Material" />
 
@@ -73,7 +94,7 @@
             <PropertyColumn Property="x => x.StockLength" Title="Stock Len" Format="F3" />
             <PropertyColumn Property="x => x.StockWeight" Title="Stock Wt" Format="F0" />
 
-            <TemplateColumn Title="SG" SortBy="@(new Func<MasterTool, object>(x => x.SteamGrooveCount ?? 0))">
+            <TemplateColumn Title="SG" SortBy="@(new Func<Tool, object>(x => x.SteamGrooveCount ?? 0))">
                 <CellTemplate>
                     @if (context.Item.SteamGrooveCount.HasValue)
                     {
@@ -87,6 +108,15 @@
             </TemplateColumn>
 
             <PropertyColumn Property="x => x.Type" Title="Type" />
+
+            <TemplateColumn Title="Kanban" SortBy="@(new Func<Tool, object>(x => x.IsKanban ? 0 : 1))">
+                <CellTemplate>
+                    @if (context.Item.IsKanban)
+                    {
+                        <MudChip T="string" Color="Color.Primary" Size="Size.Small">Kanban</MudChip>
+                    }
+                </CellTemplate>
+            </TemplateColumn>
 
             <TemplateColumn Title="Actions" Sortable="false" Filterable="false" StickyRight="true">
                 <CellTemplate>
@@ -111,14 +141,14 @@
         </Columns>
 
         <PagerContent>
-            <MudDataGridPager T="MasterTool" />
+            <MudDataGridPager T="Tool" />
         </PagerContent>
     </MudDataGrid>
 </MudPaper>
 
 @code {
-    private List<MasterTool> tools = new();
-    private List<MasterTool> filteredTools = new();
+    private List<Tool> tools = new();
+    private List<Tool> filteredTools = new();
     private List<string> dieTypes = new();
     private string searchString = "";
     private string? dieTypeFilter;
@@ -134,8 +164,9 @@
         loading = true;
         try
         {
-            tools = await DbContext.MasterTools
-                .OrderBy(t => t.PartNumber)
+            tools = await DbContext.Tools
+                .Include(t => t.Documents)
+                .OrderBy(t => t.ToolCode)
                 .ToListAsync();
 
             dieTypes = tools
@@ -149,7 +180,7 @@
         }
         catch (Exception ex)
         {
-            Snackbar.Add($"Error loading master tools: {ex.Message}", Severity.Error);
+            Snackbar.Add($"Error loading tools: {ex.Message}", Severity.Error);
         }
         finally
         {
@@ -165,10 +196,11 @@
         {
             var search = searchString.ToLower();
             result = result.Where(t =>
-                (t.PartNumber?.ToLower().Contains(search) ?? false) ||
+                (t.ToolCode?.ToLower().Contains(search) ?? false) ||
                 (t.DieType?.ToLower().Contains(search) ?? false) ||
                 (t.Type?.ToLower().Contains(search) ?? false) ||
-                (t.Revision?.ToLower().Contains(search) ?? false)
+                (t.Revision?.ToLower().Contains(search) ?? false) ||
+                (t.Description?.ToLower().Contains(search) ?? false)
             );
         }
 
@@ -185,21 +217,21 @@
         FilterTools();
     }
 
-    private void OnRowClick(DataGridRowClickEventArgs<MasterTool> args)
+    private void OnRowClick(DataGridRowClickEventArgs<Tool> args)
     {
         if (args.MouseEventArgs.Detail == 2)
             OpenDrillDown(args.Item);
     }
 
-    private void OpenDrillDown(MasterTool tool)
+    private void OpenDrillDown(Tool tool)
     {
         var parameters = new Dictionary<string, object>
         {
-            ["MasterToolId"] = tool.Id
+            ["ToolId"] = tool.Id
         };
-        TabManager.OpenTab($"Tool: {tool.PartNumber}",
+        TabManager.OpenTab($"Tool: {tool.ToolCode}",
             Icons.Material.Filled.ZoomIn,
-            typeof(Pages.MasterToolDrillDown),
+            typeof(Pages.ToolDrillDown),
             parameters,
             singleton: false);
     }
@@ -208,7 +240,7 @@
     {
         var parameters = new DialogParameters
         {
-            ["Tool"] = new MasterTool { IsActive = true }
+            ["Tool"] = new Tool { IsActive = true }
         };
 
         var options = new DialogOptions
@@ -218,16 +250,16 @@
             FullWidth = true
         };
 
-        var dialog = await DialogService.ShowAsync<MasterToolDialog>("Add Master Tool", parameters, options);
+        var dialog = await DialogService.ShowAsync<ToolDialog>("Add Tool", parameters, options);
         var result = await dialog.Result;
 
-        if (!result.Canceled && result.Data is MasterTool newTool)
+        if (!result.Canceled && result.Data is Tool newTool)
         {
             try
             {
-                DbContext.MasterTools.Add(newTool);
+                DbContext.Tools.Add(newTool);
                 await DbContext.SaveChangesAsync();
-                Snackbar.Add($"Tool {newTool.PartNumber} added!", Severity.Success);
+                Snackbar.Add($"Tool {newTool.ToolCode} added!", Severity.Success);
                 await LoadTools();
             }
             catch (Exception ex)
@@ -237,7 +269,7 @@
         }
     }
 
-    private async Task OpenEditDialog(MasterTool tool)
+    private async Task OpenEditDialog(Tool tool)
     {
         var parameters = new DialogParameters
         {
@@ -251,7 +283,7 @@
             FullWidth = true
         };
 
-        var dialog = await DialogService.ShowAsync<MasterToolDialog>("Edit Master Tool", parameters, options);
+        var dialog = await DialogService.ShowAsync<ToolDialog>("Edit Tool", parameters, options);
         var result = await dialog.Result;
 
         if (!result.Canceled)
@@ -259,7 +291,7 @@
             try
             {
                 await DbContext.SaveChangesAsync();
-                Snackbar.Add($"Tool {tool.PartNumber} updated!", Severity.Success);
+                Snackbar.Add($"Tool {tool.ToolCode} updated!", Severity.Success);
                 await LoadTools();
             }
             catch (Exception ex)
@@ -269,11 +301,11 @@
         }
     }
 
-    private async Task DeleteTool(MasterTool tool)
+    private async Task DeleteTool(Tool tool)
     {
         bool? confirm = await DialogService.ShowMessageBox(
             "Confirm Delete",
-            $"Are you sure you want to delete tool {tool.PartNumber}?",
+            $"Are you sure you want to delete tool {tool.ToolCode}?",
             yesText: "Delete",
             cancelText: "Cancel");
 
@@ -281,9 +313,9 @@
         {
             try
             {
-                DbContext.MasterTools.Remove(tool);
+                DbContext.Tools.Remove(tool);
                 await DbContext.SaveChangesAsync();
-                Snackbar.Add($"Tool {tool.PartNumber} deleted!", Severity.Success);
+                Snackbar.Add($"Tool {tool.ToolCode} deleted!", Severity.Success);
                 await LoadTools();
             }
             catch (Exception ex)
@@ -291,5 +323,10 @@
                 Snackbar.Add($"Error deleting tool: {ex.Message}", Severity.Error);
             }
         }
+    }
+
+    private async Task OpenBlueprint(int documentId)
+    {
+        await JSRuntime.InvokeVoidAsync("open", $"/api/documents/{documentId}");
     }
 }

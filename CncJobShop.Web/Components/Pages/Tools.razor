@@ -10,6 +10,7 @@
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
 @inject TabManager TabManager
+@inject IJSRuntime JSRuntime
 @rendermode InteractiveServer
 
 <PageTitle>Kanban Master</PageTitle>
@@ -44,7 +45,9 @@
                  Loading="@loading"
                  ReadOnly="true"
                  RowsPerPage="100"
-                 RowClick="OnRowClick">
+                 RowClick="OnRowClick"
+                 FixedHeader="true"
+                 Height="calc(100vh - 260px)">
 
         <Columns>
             <TemplateColumn Title="" Sortable="false" Filterable="false">
@@ -66,6 +69,24 @@
             </TemplateColumn>
 
             <PropertyColumn Property="x => x.ToolCode" Title="Tool Code" />
+
+            <TemplateColumn Title="BP" Sortable="false" Filterable="false">
+                <CellTemplate>
+                    @{
+                        var bp = context.Item.Documents?.FirstOrDefault(d => d.DocumentType == "Blueprint");
+                    }
+                    @if (bp != null)
+                    {
+                        <MudTooltip Text="@bp.FileName">
+                            <MudIconButton Icon="@Icons.Material.Filled.Description"
+                                           Size="Size.Small"
+                                           Color="Color.Default"
+                                           OnClick="@(() => OpenBlueprint(bp.Id))" />
+                        </MudTooltip>
+                    }
+                </CellTemplate>
+            </TemplateColumn>
+
             <PropertyColumn Property="x => x.Description" Title="Description" />
             <PropertyColumn Property="x => x.JobNumber" Title="GKN Job #" />
             <PropertyColumn Property="x => x.QbJobNumber" Title="QB Job #" />
@@ -158,6 +179,8 @@
         try
         {
             tools = await DbContext.Tools
+                .Include(t => t.Documents)
+                .Where(t => t.IsKanban)
                 .OrderBy(t => t.ToolCode)
                 .ToListAsync();
 
@@ -232,7 +255,7 @@
         };
         TabManager.OpenTab($"Drill Down: {tool.ToolCode}",
             Icons.Material.Filled.ZoomIn,
-            typeof(Pages.KanbanDrillDown),
+            typeof(Pages.ToolDrillDown),
             parameters,
             singleton: false);
     }
@@ -241,7 +264,7 @@
     {
         var parameters = new DialogParameters
         {
-            ["Tool"] = new Tool { IsActive = true }
+            ["Tool"] = new Tool { IsActive = true, IsKanban = true }
         };
 
         var options = new DialogOptions
@@ -326,5 +349,10 @@
                 Snackbar.Add($"Error deleting tool: {ex.Message}", Severity.Error);
             }
         }
+    }
+
+    private async Task OpenBlueprint(int documentId)
+    {
+        await JSRuntime.InvokeVoidAsync("open", $"/api/documents/{documentId}");
     }
 }
