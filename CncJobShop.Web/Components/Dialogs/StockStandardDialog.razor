@@ -1,0 +1,127 @@
+@using CncJobShop.Domain.Entities
+@using MudBlazor
+
+<MudDialog>
+    <TitleContent>
+        <MudText Typo="Typo.h6">
+            <MudIcon Icon="@Icons.Material.Filled.Straighten" Class="mr-2" />
+            @(IsNew ? "Add Stock Standard" : "Edit Stock Standard")
+        </MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <MudTextField T="string" @bind-Value="Standard.Name"
+                          Label="Standard Name" Required="true"
+                          Variant="Variant.Outlined" />
+
+            <MudTextField T="string" @bind-Value="Standard.Description"
+                          Label="Description"
+                          Variant="Variant.Outlined"
+                          Lines="2" />
+
+            <MudDivider Class="my-2" />
+            <MudText Typo="Typo.subtitle2">OD Rounding Rules</MudText>
+
+            <MudNumericField T="decimal" @bind-Value="Standard.OdRoundingThreshold"
+                             Label="Threshold (inches)"
+                             Variant="Variant.Outlined"
+                             Step="0.5m"
+                             Min="0"
+                             Adornment="Adornment.End"
+                             AdornmentText="in"
+                             HelperText="ODs at or above this use the 'above' increment" />
+
+            <MudStack Row="true" Spacing="2">
+                <MudNumericField T="decimal" @bind-Value="Standard.OdRoundingAboveIncrement"
+                                 Label="Above Increment"
+                                 Variant="Variant.Outlined"
+                                 Step="0.125m"
+                                 Min="0.0625m"
+                                 Adornment="Adornment.End"
+                                 AdornmentText="in"
+                                 HelperText="@($"= 1/{1m/Standard.OdRoundingAboveIncrement:F0}\"")" />
+
+                <MudNumericField T="decimal" @bind-Value="Standard.OdRoundingBelowIncrement"
+                                 Label="Below Increment"
+                                 Variant="Variant.Outlined"
+                                 Step="0.0625m"
+                                 Min="0.0625m"
+                                 Adornment="Adornment.End"
+                                 AdornmentText="in"
+                                 HelperText="@($"= 1/{1m/Standard.OdRoundingBelowIncrement:F0}\"")" />
+            </MudStack>
+
+            <MudSelect T="string" @bind-Value="Standard.OdRoundingDirection"
+                       Label="OD Rounding Direction"
+                       Variant="Variant.Outlined"
+                       HelperText="Up = always round up (safer), Down = always round down, Nearest = round to closest">
+                <MudSelectItem Value="@("Up")">Up (Recommended)</MudSelectItem>
+                <MudSelectItem Value="@("Nearest")">Nearest</MudSelectItem>
+                <MudSelectItem Value="@("Down")">Down</MudSelectItem>
+            </MudSelect>
+
+            <MudDivider Class="my-2" />
+            <MudText Typo="Typo.subtitle2">Length Rounding</MudText>
+
+            <MudStack Row="true" Spacing="2">
+                <MudNumericField T="decimal" @bind-Value="Standard.LengthRoundingIncrement"
+                                 Label="Increment"
+                                 Variant="Variant.Outlined"
+                                 Step="0.0625m"
+                                 Min="0.0625m"
+                                 Adornment="Adornment.End"
+                                 AdornmentText="in"
+                                 HelperText="@($"= 1/{1m/Standard.LengthRoundingIncrement:F0}\"")" />
+
+                <MudSelect T="string" @bind-Value="Standard.LengthRoundingDirection"
+                           Label="Direction"
+                           Variant="Variant.Outlined">
+                    <MudSelectItem Value="@("Up")">Up</MudSelectItem>
+                    <MudSelectItem Value="@("Nearest")">Nearest</MudSelectItem>
+                    <MudSelectItem Value="@("Down")">Down</MudSelectItem>
+                </MudSelect>
+            </MudStack>
+
+            <MudDivider Class="my-2" />
+            <MudText Typo="Typo.subtitle2">Length Offset</MudText>
+
+            <MudNumericField T="decimal" @bind-Value="Standard.LengthOffset"
+                             Label="Length Offset (inches)"
+                             Variant="Variant.Outlined"
+                             Step="0.25m"
+                             Min="0"
+                             Adornment="Adornment.End"
+                             AdornmentText="in"
+                             HelperText="Added to length AFTER rounding" />
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled"
+                   Disabled="@string.IsNullOrWhiteSpace(Standard.Name)"
+                   OnClick="Submit">
+            @(IsNew ? "Add" : "Save")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter]
+    public StockStandard Standard { get; set; } = new();
+
+    [Parameter]
+    public bool IsNew { get; set; }
+
+    private void Cancel() => MudDialog.Cancel();
+
+    private void Submit()
+    {
+        if (string.IsNullOrWhiteSpace(Standard.Name))
+            return;
+
+        MudDialog.Close(DialogResult.Ok(Standard));
+    }
+}

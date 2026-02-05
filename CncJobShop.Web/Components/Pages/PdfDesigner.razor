@@ -1,0 +1,731 @@
+@page "/settings/pdf-designer/{Id:int}"
+@page "/settings/pdf-designer/new/{TemplateType}"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@using System.Text.Json
+@inject ApplicationDbContext DbContext
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+@rendermode InteractiveServer
+
+<PageTitle>PDF Designer</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.False" Class="pa-0" Style="height: calc(100vh - 32px);">
+    <MudGrid Style="height: 100%;" Spacing="0">
+        @* Left panel - Toolbox *@
+        <MudItem xs="12" md="2" Style="height: 100%; overflow-y: auto; border-right: 1px solid #30363d;">
+            <MudPaper Elevation="0" Class="pa-3" Style="background: transparent;">
+                <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-3">
+                    <MudIconButton Icon="@Icons.Material.Filled.ArrowBack"
+                                   OnClick="GoBack"
+                                   Size="Size.Small" />
+                    <MudText Typo="Typo.subtitle1">@(isNew ? "New Template" : template.Name)</MudText>
+                </MudStack>
+
+                <MudDivider Class="mb-3" />
+
+                <MudText Typo="Typo.caption" Class="mb-2" Style="color: #8b949e;">ADD ELEMENTS</MudText>
+
+                <MudStack Spacing="1">
+                    <MudButton Variant="Variant.Outlined"
+                               Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.TextFields"
+                               OnClick="AddText"
+                               FullWidth="true"
+                               Style="justify-content: flex-start;">
+                        Text
+                    </MudButton>
+                    <MudButton Variant="Variant.Outlined"
+                               Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.HorizontalRule"
+                               OnClick="AddLine"
+                               FullWidth="true"
+                               Style="justify-content: flex-start;">
+                        Line
+                    </MudButton>
+                    <MudButton Variant="Variant.Outlined"
+                               Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.Rectangle"
+                               OnClick="AddRectangle"
+                               FullWidth="true"
+                               Style="justify-content: flex-start;">
+                        Rectangle
+                    </MudButton>
+                    <MudButton Variant="Variant.Outlined"
+                               Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.Image"
+                               OnClick="AddImage"
+                               FullWidth="true"
+                               Style="justify-content: flex-start;">
+                        Image
+                    </MudButton>
+                </MudStack>
+
+                <MudDivider Class="my-3" />
+
+                <MudText Typo="Typo.caption" Class="mb-2" Style="color: #8b949e;">ACTIONS</MudText>
+
+                <MudStack Spacing="1">
+                    <MudButton Variant="Variant.Filled"
+                               Color="Color.Primary"
+                               Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.Save"
+                               OnClick="Save"
+                               FullWidth="true">
+                        Save
+                    </MudButton>
+                    <MudButton Variant="Variant.Outlined"
+                               Color="Color.Error"
+                               Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.Delete"
+                               OnClick="DeleteSelected"
+                               Disabled="@(selectedElement == null)"
+                               FullWidth="true">
+                        Delete Selected
+                    </MudButton>
+                </MudStack>
+
+                @if (selectedElement != null)
+                {
+                    <MudDivider Class="my-3" />
+                    <MudText Typo="Typo.caption" Class="mb-2" Style="color: #8b949e;">ARRANGE</MudText>
+                    <MudStack Spacing="1">
+                        <MudButton Variant="Variant.Text"
+                                   Size="Size.Small"
+                                   StartIcon="@Icons.Material.Filled.FlipToFront"
+                                   OnClick="BringToFront"
+                                   FullWidth="true"
+                                   Style="justify-content: flex-start;">
+                            Bring to Front
+                        </MudButton>
+                        <MudButton Variant="Variant.Text"
+                                   Size="Size.Small"
+                                   StartIcon="@Icons.Material.Filled.FlipToBack"
+                                   OnClick="SendToBack"
+                                   FullWidth="true"
+                                   Style="justify-content: flex-start;">
+                            Send to Back
+                        </MudButton>
+                    </MudStack>
+                }
+            </MudPaper>
+        </MudItem>
+
+        @* Center - Canvas *@
+        <MudItem xs="12" md="7" Style="height: 100%; background: #525659; overflow: auto;">
+            <div style="padding: 20px; display: flex; justify-content: center;">
+                <div style="box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
+                    <canvas id="pdf-canvas"></canvas>
+                </div>
+            </div>
+        </MudItem>
+
+        @* Right panel - Properties *@
+        <MudItem xs="12" md="3" Style="height: 100%; overflow-y: auto; border-left: 1px solid #30363d;">
+            <MudPaper Elevation="0" Class="pa-3" Style="background: transparent;">
+                <MudText Typo="Typo.subtitle1" Class="mb-3">Properties</MudText>
+
+                @if (selectedElement == null)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true">
+                        Select an element to edit its properties
+                    </MudAlert>
+
+                    <MudDivider Class="my-3" />
+
+                    <MudText Typo="Typo.caption" Class="mb-2" Style="color: #8b949e;">TEMPLATE</MudText>
+
+                    <MudTextField @bind-Value="template.Name"
+                                  Label="Template Name"
+                                  Variant="Variant.Outlined"
+                                  Margin="Margin.Dense"
+                                  Class="mb-2" />
+
+                    <MudSelect T="string" @bind-Value="template.TemplateType"
+                               Label="Document Type"
+                               Variant="Variant.Outlined"
+                               Margin="Margin.Dense"
+                               Disabled="@(!isNew)">
+                        <MudSelectItem Value="@("Quote")">Quote</MudSelectItem>
+                        <MudSelectItem Value="@("PurchaseOrder")">Purchase Order</MudSelectItem>
+                        <MudSelectItem Value="@("SbsmOrder")">SBSM Order</MudSelectItem>
+                    </MudSelect>
+                }
+                else
+                {
+                    <MudText Typo="Typo.caption" Class="mb-2" Style="color: #8b949e;">
+                        @selectedElement.Type.ToUpper()
+                    </MudText>
+
+                    @* Position *@
+                    <MudGrid Spacing="1" Class="mb-2">
+                        <MudItem xs="6">
+                            <MudNumericField T="int" Value="@selectedElement.Left"
+                                             ValueChanged="@(v => UpdateProperty("left", v))"
+                                             Label="X" Variant="Variant.Outlined"
+                                             Margin="Margin.Dense" />
+                        </MudItem>
+                        <MudItem xs="6">
+                            <MudNumericField T="int" Value="@selectedElement.Top"
+                                             ValueChanged="@(v => UpdateProperty("top", v))"
+                                             Label="Y" Variant="Variant.Outlined"
+                                             Margin="Margin.Dense" />
+                        </MudItem>
+                    </MudGrid>
+
+                    @if (selectedElement.Type == "text")
+                    {
+                        <MudTextField @bind-Value="selectedElement.Text"
+                                      Label="Text"
+                                      Variant="Variant.Outlined"
+                                      Margin="Margin.Dense"
+                                      Class="mb-2"
+                                      Lines="2"
+                                      OnBlur="@(() => UpdateProperty("text", selectedElement.Text))" />
+
+                        <MudSelect T="string" Value="@selectedElement.FontFamily"
+                                   ValueChanged="@(v => UpdateProperty("fontFamily", v))"
+                                   Label="Font"
+                                   Variant="Variant.Outlined"
+                                   Margin="Margin.Dense"
+                                   Class="mb-2">
+                            <MudSelectItem Value="@("Arial")">Arial</MudSelectItem>
+                            <MudSelectItem Value="@("Times New Roman")">Times New Roman</MudSelectItem>
+                            <MudSelectItem Value="@("Courier New")">Courier New</MudSelectItem>
+                            <MudSelectItem Value="@("Georgia")">Georgia</MudSelectItem>
+                            <MudSelectItem Value="@("Verdana")">Verdana</MudSelectItem>
+                            <MudSelectItem Value="@("Old English Text MT")">Old English Text MT</MudSelectItem>
+                            <MudSelectItem Value="@("Copperplate Gothic Bold")">Copperplate Gothic Bold</MudSelectItem>
+                        </MudSelect>
+
+                        <MudNumericField T="int" Value="@selectedElement.FontSize"
+                                         ValueChanged="@(v => UpdateProperty("fontSize", v))"
+                                         Label="Font Size"
+                                         Variant="Variant.Outlined"
+                                         Margin="Margin.Dense"
+                                         Min="6" Max="72"
+                                         Class="mb-2" />
+
+                        <MudColorPicker @bind-Text="selectedElement.Fill"
+                                        Label="Color"
+                                        ColorPickerMode="ColorPickerMode.HEX"
+                                        Variant="Variant.Outlined"
+                                        Margin="Margin.Dense"
+                                        Class="mb-2"
+                                        ValueChanged="@(c => UpdateProperty("fill", selectedElement.Fill))" />
+
+                        <MudStack Row="true" Spacing="1" Class="mb-2">
+                            <MudToggleIconButton Toggled="@isBold"
+                                                 Icon="@Icons.Material.Filled.FormatBold"
+                                                 ToggledIcon="@Icons.Material.Filled.FormatBold"
+                                                 ToggledColor="Color.Primary"
+                                                 Size="Size.Small"
+                                                 ToggledChanged="@(v => ToggleBold(v))" />
+                            <MudToggleIconButton Toggled="@isItalic"
+                                                 Icon="@Icons.Material.Filled.FormatItalic"
+                                                 ToggledIcon="@Icons.Material.Filled.FormatItalic"
+                                                 ToggledColor="Color.Primary"
+                                                 Size="Size.Small"
+                                                 ToggledChanged="@(v => ToggleItalic(v))" />
+                        </MudStack>
+                    }
+
+                    @if (selectedElement.Type == "line" || selectedElement.Type == "rectangle")
+                    {
+                        <MudColorPicker @bind-Text="selectedElement.Stroke"
+                                        Label="Stroke Color"
+                                        ColorPickerMode="ColorPickerMode.HEX"
+                                        Variant="Variant.Outlined"
+                                        Margin="Margin.Dense"
+                                        Class="mb-2"
+                                        ValueChanged="@(c => UpdateProperty("stroke", selectedElement.Stroke))" />
+
+                        <MudNumericField T="int" Value="@selectedElement.StrokeWidth"
+                                         ValueChanged="@(v => UpdateProperty("strokeWidth", v))"
+                                         Label="Stroke Width"
+                                         Variant="Variant.Outlined"
+                                         Margin="Margin.Dense"
+                                         Min="1" Max="20"
+                                         Class="mb-2" />
+                    }
+
+                    @if (selectedElement.Type == "rectangle")
+                    {
+                        <MudGrid Spacing="1" Class="mb-2">
+                            <MudItem xs="6">
+                                <MudNumericField T="int" Value="@selectedElement.Width"
+                                                 ValueChanged="@(v => UpdateProperty("width", v))"
+                                                 Label="Width" Variant="Variant.Outlined"
+                                                 Margin="Margin.Dense" />
+                            </MudItem>
+                            <MudItem xs="6">
+                                <MudNumericField T="int" Value="@selectedElement.Height"
+                                                 ValueChanged="@(v => UpdateProperty("height", v))"
+                                                 Label="Height" Variant="Variant.Outlined"
+                                                 Margin="Margin.Dense" />
+                            </MudItem>
+                        </MudGrid>
+
+                        <MudColorPicker @bind-Text="selectedElement.RectFill"
+                                        Label="Fill Color"
+                                        ColorPickerMode="ColorPickerMode.HEX"
+                                        Variant="Variant.Outlined"
+                                        Margin="Margin.Dense"
+                                        Class="mb-2"
+                                        ValueChanged="@(c => UpdateProperty("fill", selectedElement.RectFill))" />
+                    }
+                }
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+</MudContainer>
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    [Parameter]
+    public string? TemplateType { get; set; }
+
+    private PdfTemplate template = new();
+    private bool isNew = false;
+    private bool isInitialized = false;
+    private DotNetObjectReference<PdfDesigner>? dotNetRef;
+    private ElementProperties? selectedElement;
+    private bool hasUnsavedChanges = false;
+
+    // Text formatting toggles
+    private bool isBold = false;
+    private bool isItalic = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Id > 0)
+        {
+            var existing = await DbContext.PdfTemplates.FindAsync(Id);
+            if (existing != null)
+            {
+                template = existing;
+            }
+            else
+            {
+                Snackbar.Add("Template not found", Severity.Error);
+                Navigation.NavigateTo("/settings");
+                return;
+            }
+        }
+        else
+        {
+            isNew = true;
+            template = new PdfTemplate
+            {
+                TemplateType = TemplateType ?? "Quote",
+                Name = "New Template"
+            };
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            dotNetRef = DotNetObjectReference.Create(this);
+
+            // Load Fabric.js and our designer script
+            await JS.InvokeVoidAsync("eval", @"
+                (async function() {
+                    // Load Fabric.js if not already loaded
+                    if (!window.fabric) {
+                        await new Promise((resolve, reject) => {
+                            const script = document.createElement('script');
+                            script.src = 'https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js';
+                            script.onload = resolve;
+                            script.onerror = reject;
+                            document.head.appendChild(script);
+                        });
+                    }
+
+                    // Load our designer script if not already loaded
+                    if (!window.PdfDesigner) {
+                        await new Promise((resolve, reject) => {
+                            const script = document.createElement('script');
+                            script.src = '/js/pdf-designer.js';
+                            script.onload = resolve;
+                            script.onerror = reject;
+                            document.head.appendChild(script);
+                        });
+                    }
+                })();
+            ");
+
+            // Wait a moment for scripts to be ready
+            await Task.Delay(300);
+
+            // Initialize the canvas
+            await JS.InvokeVoidAsync("PdfDesigner.init", "pdf-canvas", dotNetRef);
+
+            isInitialized = true;
+
+            // Load existing layout or create from template properties
+            if (!string.IsNullOrEmpty(template.ExtendedProperties))
+            {
+                await Task.Delay(200);
+                await JS.InvokeVoidAsync("PdfDesigner.loadLayout", template.ExtendedProperties);
+            }
+            else
+            {
+                // Create initial layout from template properties
+                await Task.Delay(200);
+                await LoadTemplateAsLayout();
+            }
+        }
+    }
+
+    private async Task LoadTemplateAsLayout()
+    {
+        // Convert template properties to canvas elements
+        // Page dimensions: 612 x 792 (Letter at 72 DPI)
+        // Margins in pixels (template margins are in inches, 72 DPI)
+        var marginLeft = (int)(template.MarginLeft * 72);
+        var marginTop = (int)(template.MarginTop * 72);
+        var marginRight = (int)(template.MarginRight * 72);
+        var pageWidth = 612;
+        var contentWidth = pageWidth - marginLeft - marginRight;
+
+        var yPos = marginTop;
+
+        // Company Name
+        if (!string.IsNullOrEmpty(template.CompanyName))
+        {
+            await JS.InvokeVoidAsync("PdfDesigner.addText", template.CompanyName, new
+            {
+                left = marginLeft,
+                top = yPos,
+                fontSize = template.CompanyNameFontSize,
+                fontFamily = template.CompanyNameFontFamily ?? "Arial",
+                fontWeight = "bold",
+                fill = "#000000"
+            });
+            yPos += template.CompanyNameFontSize + 10;
+        }
+
+        // Header Line
+        if (template.HeaderLineThickness > 0)
+        {
+            await JS.InvokeVoidAsync("PdfDesigner.addLine", new
+            {
+                x1 = marginLeft,
+                y1 = yPos,
+                x2 = pageWidth - marginRight,
+                y2 = yPos,
+                stroke = template.HeaderLineColor ?? "#000000",
+                strokeWidth = (int)template.HeaderLineThickness
+            });
+            yPos += (int)template.HeaderLineThickness + 8;
+        }
+
+        // Tagline
+        if (!string.IsNullOrEmpty(template.Tagline))
+        {
+            await JS.InvokeVoidAsync("PdfDesigner.addText", template.Tagline, new
+            {
+                left = marginLeft + contentWidth / 2 - 80,
+                top = yPos,
+                fontSize = 14,
+                fontFamily = "Georgia",
+                fontStyle = "italic",
+                fontWeight = "bold",
+                fill = "#000000"
+            });
+            yPos += 20;
+        }
+
+        // Subtitle
+        if (!string.IsNullOrEmpty(template.Subtitle))
+        {
+            await JS.InvokeVoidAsync("PdfDesigner.addText", template.Subtitle, new
+            {
+                left = marginLeft,
+                top = yPos,
+                fontSize = 9,
+                fontFamily = template.BodyFontFamily ?? "Arial",
+                fontStyle = "italic",
+                fill = "#000000"
+            });
+            yPos += 16;
+        }
+
+        // Document Title (based on type)
+        var titleText = template.TemplateType switch
+        {
+            "Quote" => "QUOTATION",
+            "PurchaseOrder" => "PURCHASE ORDER",
+            "SbsmOrder" => "SBSM Order Sheet",
+            _ => "DOCUMENT"
+        };
+
+        await JS.InvokeVoidAsync("PdfDesigner.addText", titleText, new
+        {
+            left = marginLeft + contentWidth / 2 - 60,
+            top = yPos + 10,
+            fontSize = template.TitleFontSize,
+            fontFamily = template.TitleFontFamily ?? "Arial",
+            fontWeight = "bold",
+            fill = "#000000"
+        });
+
+        // Footer section (near bottom)
+        var footerY = 720; // Near bottom of page
+
+        // Footer Line
+        if (template.FooterLineThickness > 0)
+        {
+            await JS.InvokeVoidAsync("PdfDesigner.addLine", new
+            {
+                x1 = marginLeft,
+                y1 = footerY,
+                x2 = pageWidth - marginRight,
+                y2 = footerY,
+                stroke = template.FooterLineColor ?? "#000000",
+                strokeWidth = (int)template.FooterLineThickness
+            });
+        }
+
+        // Footer Address
+        if (!string.IsNullOrEmpty(template.FooterAddressLine1))
+        {
+            await JS.InvokeVoidAsync("PdfDesigner.addText", template.FooterAddressLine1, new
+            {
+                left = marginLeft,
+                top = footerY + 8,
+                fontSize = 10,
+                fontFamily = template.BodyFontFamily ?? "Arial",
+                fill = "#000000"
+            });
+        }
+
+        if (!string.IsNullOrEmpty(template.FooterAddressLine2))
+        {
+            await JS.InvokeVoidAsync("PdfDesigner.addText", template.FooterAddressLine2, new
+            {
+                left = marginLeft,
+                top = footerY + 22,
+                fontSize = 10,
+                fontFamily = template.BodyFontFamily ?? "Arial",
+                fill = "#000000"
+            });
+        }
+
+        // Footer Phone (right side)
+        if (!string.IsNullOrEmpty(template.FooterPhone))
+        {
+            await JS.InvokeVoidAsync("PdfDesigner.addText", $"Phone: {template.FooterPhone}", new
+            {
+                left = pageWidth - marginRight - 120,
+                top = footerY + 8,
+                fontSize = 10,
+                fontFamily = template.BodyFontFamily ?? "Arial",
+                fill = "#000000"
+            });
+        }
+
+        if (!string.IsNullOrEmpty(template.FooterFax))
+        {
+            await JS.InvokeVoidAsync("PdfDesigner.addText", $"Fax: {template.FooterFax}", new
+            {
+                left = pageWidth - marginRight - 120,
+                top = footerY + 22,
+                fontSize = 10,
+                fontFamily = template.BodyFontFamily ?? "Arial",
+                fill = "#000000"
+            });
+        }
+    }
+
+    private void GoBack()
+    {
+        Navigation.NavigateTo("/settings");
+    }
+
+    private async Task AddText()
+    {
+        if (!isInitialized) return;
+        await JS.InvokeVoidAsync("PdfDesigner.addText", "New Text", new { left = 50, top = 50, fontSize = 14 });
+        hasUnsavedChanges = true;
+    }
+
+    private async Task AddLine()
+    {
+        if (!isInitialized) return;
+        await JS.InvokeVoidAsync("PdfDesigner.addLine", new { x1 = 50, y1 = 100, x2 = 300, y2 = 100, strokeWidth = 2 });
+        hasUnsavedChanges = true;
+    }
+
+    private async Task AddRectangle()
+    {
+        if (!isInitialized) return;
+        await JS.InvokeVoidAsync("PdfDesigner.addRectangle", new { left = 50, top = 100, width = 200, height = 100 });
+        hasUnsavedChanges = true;
+    }
+
+    private async Task AddImage()
+    {
+        // For now, add a placeholder - later we can add file upload
+        Snackbar.Add("Image upload coming soon. For now, images are added via the standard template properties.", Severity.Info);
+    }
+
+    private async Task DeleteSelected()
+    {
+        if (!isInitialized) return;
+        await JS.InvokeVoidAsync("PdfDesigner.deleteSelected");
+        selectedElement = null;
+        hasUnsavedChanges = true;
+        StateHasChanged();
+    }
+
+    private async Task BringToFront()
+    {
+        if (!isInitialized) return;
+        await JS.InvokeVoidAsync("PdfDesigner.bringToFront");
+    }
+
+    private async Task SendToBack()
+    {
+        if (!isInitialized) return;
+        await JS.InvokeVoidAsync("PdfDesigner.sendToBack");
+    }
+
+    private async Task UpdateProperty(string property, object? value)
+    {
+        if (!isInitialized || selectedElement == null) return;
+
+        var props = new Dictionary<string, object?> { { property, value } };
+        await JS.InvokeVoidAsync("PdfDesigner.updateSelected", props);
+        hasUnsavedChanges = true;
+    }
+
+    private async Task ToggleBold(bool value)
+    {
+        isBold = value;
+        await UpdateProperty("fontWeight", value ? "bold" : "normal");
+    }
+
+    private async Task ToggleItalic(bool value)
+    {
+        isItalic = value;
+        await UpdateProperty("fontStyle", value ? "italic" : "normal");
+    }
+
+    private async Task Save()
+    {
+        try
+        {
+            // Get layout from canvas
+            var layoutJson = await JS.InvokeAsync<string>("PdfDesigner.getLayout");
+            template.ExtendedProperties = layoutJson;
+
+            if (isNew)
+            {
+                DbContext.PdfTemplates.Add(template);
+            }
+
+            await DbContext.SaveChangesAsync();
+            hasUnsavedChanges = false;
+            Snackbar.Add($"Template '{template.Name}' saved!", Severity.Success);
+
+            if (isNew)
+            {
+                Navigation.NavigateTo($"/settings/pdf-designer/{template.Id}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error saving: {ex.Message}", Severity.Error);
+        }
+    }
+
+    [JSInvokable]
+    public void OnElementSelected(string elementJson)
+    {
+        try
+        {
+            selectedElement = JsonSerializer.Deserialize<ElementProperties>(elementJson, new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true
+            });
+
+            if (selectedElement != null)
+            {
+                isBold = selectedElement.FontWeight == "bold";
+                isItalic = selectedElement.FontStyle == "italic";
+            }
+
+            InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error parsing element: {ex.Message}");
+        }
+    }
+
+    [JSInvokable]
+    public void OnElementDeselected()
+    {
+        selectedElement = null;
+        InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public void OnLayoutChanged()
+    {
+        hasUnsavedChanges = true;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (isInitialized)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("PdfDesigner.dispose");
+            }
+            catch { }
+        }
+        dotNetRef?.Dispose();
+    }
+
+    // Element properties model
+    public class ElementProperties
+    {
+        public string Id { get; set; } = "";
+        public string Type { get; set; } = "";
+        public int Left { get; set; }
+        public int Top { get; set; }
+        public int Angle { get; set; }
+
+        // Text properties
+        public string? Text { get; set; }
+        public int FontSize { get; set; } = 12;
+        public string? FontFamily { get; set; } = "Arial";
+        public string? Fill { get; set; } = "#000000";
+        public string? FontWeight { get; set; } = "normal";
+        public string? FontStyle { get; set; } = "normal";
+        public string? TextAlign { get; set; } = "left";
+
+        // Line/Rectangle properties
+        public string? Stroke { get; set; } = "#000000";
+        public int StrokeWidth { get; set; } = 1;
+        public int Width { get; set; }
+        public int Height { get; set; }
+        public string? RectFill { get; set; } = "transparent";
+
+        // Image properties
+        public string? Src { get; set; }
+        public double ScaleX { get; set; } = 1;
+        public double ScaleY { get; set; } = 1;
+    }
+}

@@ -1,3 +1,4 @@
+using CncJobShop.Domain.Entities;
 using CncJobShop.Web.Models;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
@@ -9,43 +10,46 @@ namespace CncJobShop.Web.Services
     {
         private const int TotalTableRows = 10;
 
-        public static byte[] GeneratePdf(SbsmOrderModel model)
+        public static byte[] GeneratePdf(SbsmOrderModel model, PdfTemplate? template = null)
         {
+            // Use template values or defaults
+            var t = template ?? GetDefaultTemplate();
+
             var document = Document.Create(container =>
             {
                 container.Page(page =>
                 {
                     page.Size(PageSizes.Letter);
-                    page.MarginTop(0.5f, Unit.Inch);
-                    page.MarginBottom(0.5f, Unit.Inch);
-                    page.MarginLeft(0.75f, Unit.Inch);
-                    page.MarginRight(0.75f, Unit.Inch);
-                    page.DefaultTextStyle(x => x.FontSize(11).FontFamily("Arial"));
+                    page.MarginTop(t.MarginTop, Unit.Inch);
+                    page.MarginBottom(t.MarginBottom, Unit.Inch);
+                    page.MarginLeft(t.MarginLeft, Unit.Inch);
+                    page.MarginRight(t.MarginRight, Unit.Inch);
+                    page.DefaultTextStyle(x => x.FontSize(t.BodyFontSize).FontFamily(t.BodyFontFamily));
 
                     page.Content().Column(col =>
                     {
                         // Title
                         col.Item().AlignCenter().PaddingBottom(20)
-                            .Text("SBSM Order Sheet").FontSize(12);
+                            .Text("SBSM Order Sheet").FontSize(t.TitleFontSize).FontFamily(t.TitleFontFamily);
 
                         // Header section: address left, delivery confirmation right
                         col.Item().PaddingBottom(6).Row(row =>
                         {
                             row.RelativeItem().Column(left =>
                             {
-                                left.Item().Text("Buckingham Tool").FontSize(11);
-                                left.Item().Text("11915 Market St").FontSize(11);
-                                left.Item().Text("Livonia, MI 48150").FontSize(11);
-                                left.Item().Text("Phone: 734-591-2333").FontSize(11);
+                                left.Item().Text(t.CompanyName).FontSize(t.BodyFontSize);
+                                left.Item().Text(t.FooterAddressLine1).FontSize(t.BodyFontSize);
+                                left.Item().Text(t.FooterAddressLine2).FontSize(t.BodyFontSize);
+                                left.Item().Text($"Phone: {t.FooterPhone}").FontSize(t.BodyFontSize);
                             });
 
                             row.RelativeItem().AlignRight().Column(right =>
                             {
                                 right.Item().AlignRight().Row(r =>
                                 {
-                                    r.AutoItem().Text("Please confirm delivery for:   ").FontSize(11);
+                                    r.AutoItem().Text("Please confirm delivery for:   ").FontSize(t.BodyFontSize);
                                     r.AutoItem().Text(model.DeliveryDate?.ToString("M/d/yyyy") ?? "")
-                                        .FontSize(11);
+                                        .FontSize(t.BodyFontSize);
                                 });
                             });
                         });
@@ -53,23 +57,25 @@ namespace CncJobShop.Web.Services
                         // PO# centered
                         col.Item().PaddingTop(10).PaddingBottom(6).AlignCenter().Row(r =>
                         {
-                            r.AutoItem().Text("PO#  ").FontSize(11).Bold();
-                            r.AutoItem().Text(model.PoNumber).FontSize(11);
+                            r.AutoItem().Text("PO#  ").FontSize(t.BodyFontSize).Bold();
+                            r.AutoItem().Text(model.PoNumber).FontSize(t.BodyFontSize);
                         });
 
                         // Date and From on the left
                         col.Item().Row(r =>
                         {
-                            r.AutoItem().Text("Date:    ").FontSize(11).Bold();
-                            r.AutoItem().Text(model.Date.ToString("M/d/yyyy")).FontSize(11);
+                            r.AutoItem().Text("Date:    ").FontSize(t.BodyFontSize).Bold();
+                            r.AutoItem().Text(model.Date.ToString("M/d/yyyy")).FontSize(t.BodyFontSize);
                         });
                         col.Item().PaddingBottom(12).Row(r =>
                         {
-                            r.AutoItem().Text("From:   ").FontSize(11).Bold();
-                            r.AutoItem().Text(model.From).FontSize(11);
+                            r.AutoItem().Text("From:   ").FontSize(t.BodyFontSize).Bold();
+                            r.AutoItem().Text(model.From).FontSize(t.BodyFontSize);
                         });
 
                         // === TABLE (bordered grid) ===
+                        var headerBgColor = ParseHexColor(t.TableHeaderBackground);
+
                         col.Item().Table(table =>
                         {
                             table.ColumnsDefinition(columns =>
@@ -82,13 +88,13 @@ namespace CncJobShop.Web.Services
                                 columns.RelativeColumn(2);    // Length
                             });
 
-                            static IContainer CellStyle(IContainer c) =>
+                            IContainer CellStyle(IContainer c) =>
                                 c.Border(0.5f).BorderColor(Colors.Grey.Medium)
                                  .PaddingVertical(3).PaddingHorizontal(5);
 
-                            static IContainer HeaderStyle(IContainer c) =>
+                            IContainer HeaderStyle(IContainer c) =>
                                 c.Border(0.5f).BorderColor(Colors.Black)
-                                 .Background(Colors.Grey.Lighten3)
+                                 .Background(headerBgColor)
                                  .PaddingVertical(4).PaddingHorizontal(5);
 
                             // Header row
@@ -129,6 +135,59 @@ namespace CncJobShop.Web.Services
             });
 
             return document.GeneratePdf();
+        }
+
+        private static PdfTemplate GetDefaultTemplate()
+        {
+            return new PdfTemplate
+            {
+                MarginTop = 0.5f,
+                MarginBottom = 0.5f,
+                MarginLeft = 0.75f,
+                MarginRight = 0.75f,
+                CompanyName = "Buckingham Tool",
+                CompanyNameFontFamily = "Arial",
+                CompanyNameFontSize = 11,
+                Tagline = null,
+                Subtitle = null,
+                TitleFontFamily = "Arial",
+                TitleFontSize = 12,
+                BodyFontFamily = "Arial",
+                BodyFontSize = 11,
+                HeaderLineColor = "#000000",
+                HeaderLineThickness = 1f,
+                FooterLineColor = "#000000",
+                FooterLineThickness = 1f,
+                TableHeaderBackground = "#E0E0E0",
+                FooterAddressLine1 = "11915 Market St",
+                FooterAddressLine2 = "Livonia, MI 48150",
+                FooterPhone = "734-591-2333",
+                FooterFax = "",
+                ExwLocation = "",
+                DefaultPaymentTerms = ""
+            };
+        }
+
+        private static Color ParseHexColor(string? hex)
+        {
+            if (string.IsNullOrEmpty(hex))
+                return Colors.Black;
+
+            try
+            {
+                hex = hex.TrimStart('#');
+
+                if (hex.Length == 6)
+                {
+                    var r = Convert.ToByte(hex.Substring(0, 2), 16);
+                    var g = Convert.ToByte(hex.Substring(2, 2), 16);
+                    var b = Convert.ToByte(hex.Substring(4, 2), 16);
+                    return Color.FromRGB(r, g, b);
+                }
+            }
+            catch { }
+
+            return Colors.Black;
         }
     }
 }

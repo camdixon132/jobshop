@@ -7,7 +7,7 @@
 @inject ApplicationDbContext DbContext
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
-@inject TabManager TabManager
+@inject IJSRuntime JS
 @rendermode InteractiveServer
 
 <PageTitle>Releases</PageTitle>
@@ -438,14 +438,9 @@
             selectedLineItems[release.Id].Clear();
     }
 
-    private void CreateWorkOrderFromRelease(Release release, HashSet<ReleaseLineItem> selected)
+    private async Task CreateWorkOrderFromRelease(Release release, HashSet<ReleaseLineItem> selected)
     {
-        var parameters = new Dictionary<string, object>
-        {
-            ["PreFillReleaseId"] = release.Id
-        };
-        TabManager.OpenTab($"WO from {release.ReleaseNumber}", Icons.Material.Filled.NoteAdd,
-            typeof(WorkOrderInput), parameters: parameters, singleton: false);
+        await JS.InvokeVoidAsync("openInNewTab", $"/workorder-input/{release.Id}");
     }
 
     private async Task DeleteSelectedLines(Release release, HashSet<ReleaseLineItem> selected)
@@ -578,7 +573,8 @@
             }
             catch (Exception ex)
             {
-                Snackbar.Add($"Error saving release: {ex.Message}", Severity.Error);
+                var msg = ex.InnerException?.Message ?? ex.Message;
+                Snackbar.Add($"Error saving release: {msg}", Severity.Error);
             }
         }
     }
@@ -616,17 +612,9 @@
         }
     }
 
-    private void OpenToolDrillDown(Tool? tool)
+    private async Task OpenToolDrillDown(Tool? tool)
     {
         if (tool == null) return;
-        var parameters = new Dictionary<string, object>
-        {
-            ["ToolId"] = tool.Id
-        };
-        TabManager.OpenTab($"Drill Down: {tool.ToolCode}",
-            Icons.Material.Filled.ZoomIn,
-            typeof(Pages.ToolDrillDown),
-            parameters,
-            singleton: false);
+        await JS.InvokeVoidAsync("openInNewTab", $"/tool/{tool.Id}");
     }
 }

@@ -25,11 +25,6 @@ namespace CncJobShop.Domain.Entities
         [MaxLength(20)]
         public string Status { get; set; } = "OPEN";
 
-        public byte[]? PdfData { get; set; }
-
-        [MaxLength(200)]
-        public string? PdfFileName { get; set; }
-
         public string? Notes { get; set; }
 
         public virtual ICollection<OutboundPurchaseOrderLine> Lines { get; set; }

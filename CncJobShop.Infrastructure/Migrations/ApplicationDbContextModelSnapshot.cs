@@ -76,6 +76,142 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.ToTable("Allocations");
                 });
 
+            modelBuilder.Entity("CncJobShop.Domain.Entities.Customer", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AddressLine1")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("AddressLine2")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("City")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("ContactName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime>("CreatedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DefaultPaymentTerms")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime?>("LastModifiedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Phone")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("State")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("ZipCode")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("Customers");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.DieTypeMapping", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DieTypeName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int>("StockStandardId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DieTypeName")
+                        .IsUnique();
+
+                    b.HasIndex("StockStandardId");
+
+                    b.ToTable("DieTypeMappings");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            DieTypeName = "Bottle Die",
+                            StockStandardId = 1
+                        },
+                        new
+                        {
+                            Id = 2,
+                            CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            DieTypeName = "Bell Die",
+                            StockStandardId = 1
+                        },
+                        new
+                        {
+                            Id = 3,
+                            CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            DieTypeName = "KO Pin",
+                            StockStandardId = 2
+                        },
+                        new
+                        {
+                            Id = 4,
+                            CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            DieTypeName = "Insert",
+                            StockStandardId = 3
+                        },
+                        new
+                        {
+                            Id = 5,
+                            CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            DieTypeName = "Punch",
+                            StockStandardId = 3
+                        },
+                        new
+                        {
+                            Id = 6,
+                            CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            DieTypeName = "Insert Sleeve",
+                            StockStandardId = 3
+                        });
+                });
+
             modelBuilder.Entity("CncJobShop.Domain.Entities.InventoryLine", b =>
                 {
                     b.Property<int>("Id")
@@ -217,13 +353,6 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.Property<string>("Notes")
                         .HasColumnType("text");
 
-                    b.Property<byte[]>("PdfData")
-                        .HasColumnType("bytea");
-
-                    b.Property<string>("PdfFileName")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
                     b.Property<string>("PoNumber")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -270,8 +399,16 @@ namespace CncJobShop.Infrastructure.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 
+                    b.Property<string>("DieType")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
                     b.Property<int>("LineNumber")
                         .HasColumnType("integer");
+
+                    b.Property<string>("MaterialType")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
 
                     b.Property<int>("OutboundPurchaseOrderId")
                         .HasColumnType("integer");
@@ -284,6 +421,19 @@ namespace CncJobShop.Infrastructure.Migrations
 
                     b.Property<int>("ReceivedQuantity")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Revision")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int?>("SteamGrooveCount")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("StockLength")
+                        .HasColumnType("decimal(10,4)");
+
+                    b.Property<decimal?>("StockOd")
+                        .HasColumnType("decimal(10,4)");
 
                     b.Property<string>("ToolCode")
                         .IsRequired()
@@ -314,6 +464,168 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.ToTable("OutboundPurchaseOrderLines");
                 });
 
+            modelBuilder.Entity("CncJobShop.Domain.Entities.PdfTemplate", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("BodyFontFamily")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int>("BodyFontSize")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CompanyName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("CompanyNameFontFamily")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int>("CompanyNameFontSize")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreditCardNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("DefaultPaymentTerms")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("ExtendedProperties")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("ExwLocation")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("FooterAddressLine1")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("FooterAddressLine2")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("FooterEmail")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("FooterFax")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("FooterLineColor")
+                        .IsRequired()
+                        .HasMaxLength(9)
+                        .HasColumnType("character varying(9)");
+
+                    b.Property<float>("FooterLineThickness")
+                        .HasColumnType("real");
+
+                    b.Property<string>("FooterPhone")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("FooterWebsite")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("HeaderLineColor")
+                        .IsRequired()
+                        .HasMaxLength(9)
+                        .HasColumnType("character varying(9)");
+
+                    b.Property<float>("HeaderLineThickness")
+                        .HasColumnType("real");
+
+                    b.Property<bool>("IsDefault")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsSystemTemplate")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LastModifiedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<float>("MarginBottom")
+                        .HasColumnType("real");
+
+                    b.Property<float>("MarginLeft")
+                        .HasColumnType("real");
+
+                    b.Property<float>("MarginRight")
+                        .HasColumnType("real");
+
+                    b.Property<float>("MarginTop")
+                        .HasColumnType("real");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("StpFileNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("Subtitle")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("TableHeaderBackground")
+                        .IsRequired()
+                        .HasMaxLength(9)
+                        .HasColumnType("character varying(9)");
+
+                    b.Property<string>("Tagline")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<string>("TemplateType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("TitleFontFamily")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int>("TitleFontSize")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name");
+
+                    b.HasIndex("TemplateType");
+
+                    b.HasIndex("TemplateType", "IsDefault")
+                        .IsUnique()
+                        .HasFilter("\"IsDefault\" = true");
+
+                    b.ToTable("PdfTemplates");
+                });
+
             modelBuilder.Entity("CncJobShop.Domain.Entities.PurchaseOrder", b =>
                 {
                     b.Property<int>("Id")
@@ -329,6 +641,15 @@ namespace CncJobShop.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<string>("CustomerPoNumber")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("JobType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
 
                     b.Property<string>("Notes")
                         .HasColumnType("text");
@@ -357,6 +678,163 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.HasIndex("Status");
 
                     b.ToTable("PurchaseOrders");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.PurchaseOrderTool", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text");
+
+                    b.Property<int>("PurchaseOrderId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("QuantityOrdered")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ToolId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ToolId");
+
+                    b.HasIndex("PurchaseOrderId", "ToolId")
+                        .IsUnique();
+
+                    b.ToTable("PurchaseOrderTools");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.Quote", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AttentionTo")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime>("CreatedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CustomerName")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("GknDrawingNumber")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime?>("LastModifiedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LeadTime")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("PaymentTerms")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("PoNumber")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<bool>("PoReceived")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("PoReceivedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("QuoteDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("QuoteNumber")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("QuotedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GknDrawingNumber");
+
+                    b.HasIndex("QuoteDate");
+
+                    b.HasIndex("QuoteNumber")
+                        .IsUnique();
+
+                    b.HasIndex("Status");
+
+                    b.ToTable("Quotes");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.QuoteLineItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("QuoteId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ToolId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("TotalMaterialCost")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasColumnType("numeric");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("QuoteId");
+
+                    b.HasIndex("ToolId");
+
+                    b.ToTable("QuoteLineItems");
                 });
 
             modelBuilder.Entity("CncJobShop.Domain.Entities.Release", b =>
@@ -437,6 +915,107 @@ namespace CncJobShop.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("ReleaseLineItems");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.StockStandard", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<bool>("IsSystem")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("LengthOffset")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("LengthRoundingDirection")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("LengthRoundingIncrement")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<decimal>("OdRoundingAboveIncrement")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("OdRoundingBelowIncrement")
+                        .HasColumnType("numeric");
+
+                    b.Property<string>("OdRoundingDirection")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("OdRoundingThreshold")
+                        .HasColumnType("numeric");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("StockStandards");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Standard stock calculation for bottle dies and bell dies. Rounds OD UP, length to NEAREST 1/8\", then adds 0.25\".",
+                            IsSystem = true,
+                            LengthOffset = 0.25m,
+                            LengthRoundingDirection = "Nearest",
+                            LengthRoundingIncrement = 0.125m,
+                            Name = "Die Standard",
+                            OdRoundingAboveIncrement = 0.25m,
+                            OdRoundingBelowIncrement = 0.125m,
+                            OdRoundingDirection = "Up",
+                            OdRoundingThreshold = 3.0m
+                        },
+                        new
+                        {
+                            Id = 2,
+                            CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Stock calculation for knockout pins. Rounds OD UP, length to NEAREST 1/8\", then adds 2.0\" for gripping/chucking.",
+                            IsSystem = true,
+                            LengthOffset = 2.0m,
+                            LengthRoundingDirection = "Nearest",
+                            LengthRoundingIncrement = 0.125m,
+                            Name = "KO Pin Standard",
+                            OdRoundingAboveIncrement = 0.25m,
+                            OdRoundingBelowIncrement = 0.125m,
+                            OdRoundingDirection = "Up",
+                            OdRoundingThreshold = 3.0m
+                        },
+                        new
+                        {
+                            Id = 3,
+                            CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Stock calculation for inserts and punches. Rounds OD UP, length to NEAREST 1/8\", then adds 1.5\".",
+                            IsSystem = true,
+                            LengthOffset = 1.5m,
+                            LengthRoundingDirection = "Nearest",
+                            LengthRoundingIncrement = 0.125m,
+                            Name = "Insert/Punch Standard",
+                            OdRoundingAboveIncrement = 0.25m,
+                            OdRoundingBelowIncrement = 0.125m,
+                            OdRoundingDirection = "Up",
+                            OdRoundingThreshold = 3.0m
+                        });
                 });
 
             modelBuilder.Entity("CncJobShop.Domain.Entities.Tool", b =>
@@ -865,6 +1444,17 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.Navigation("WorkOrder");
                 });
 
+            modelBuilder.Entity("CncJobShop.Domain.Entities.DieTypeMapping", b =>
+                {
+                    b.HasOne("CncJobShop.Domain.Entities.StockStandard", "StockStandard")
+                        .WithMany("DieTypeMappings")
+                        .HasForeignKey("StockStandardId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("StockStandard");
+                });
+
             modelBuilder.Entity("CncJobShop.Domain.Entities.InventoryLine", b =>
                 {
                     b.HasOne("CncJobShop.Domain.Entities.Tool", "Tool")
@@ -933,6 +1523,44 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.Navigation("Tool");
 
                     b.Navigation("WorkOrder");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.PurchaseOrderTool", b =>
+                {
+                    b.HasOne("CncJobShop.Domain.Entities.PurchaseOrder", "PurchaseOrder")
+                        .WithMany("PurchaseOrderTools")
+                        .HasForeignKey("PurchaseOrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("CncJobShop.Domain.Entities.Tool", "Tool")
+                        .WithMany()
+                        .HasForeignKey("ToolId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("PurchaseOrder");
+
+                    b.Navigation("Tool");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.QuoteLineItem", b =>
+                {
+                    b.HasOne("CncJobShop.Domain.Entities.Quote", "Quote")
+                        .WithMany("LineItems")
+                        .HasForeignKey("QuoteId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("CncJobShop.Domain.Entities.Tool", "Tool")
+                        .WithMany()
+                        .HasForeignKey("ToolId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Quote");
+
+                    b.Navigation("Tool");
                 });
 
             modelBuilder.Entity("CncJobShop.Domain.Entities.Release", b =>
@@ -1048,7 +1676,14 @@ namespace CncJobShop.Infrastructure.Migrations
 
             modelBuilder.Entity("CncJobShop.Domain.Entities.PurchaseOrder", b =>
                 {
+                    b.Navigation("PurchaseOrderTools");
+
                     b.Navigation("Releases");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.Quote", b =>
+                {
+                    b.Navigation("LineItems");
                 });
 
             modelBuilder.Entity("CncJobShop.Domain.Entities.Release", b =>
@@ -1063,6 +1698,11 @@ namespace CncJobShop.Infrastructure.Migrations
                     b.Navigation("Allocations");
 
                     b.Navigation("MilkRunItems");
+                });
+
+            modelBuilder.Entity("CncJobShop.Domain.Entities.StockStandard", b =>
+                {
+                    b.Navigation("DieTypeMappings");
                 });
 
             modelBuilder.Entity("CncJobShop.Domain.Entities.Tool", b =>

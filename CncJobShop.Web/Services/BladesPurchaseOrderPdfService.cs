@@ -1,3 +1,4 @@
+using CncJobShop.Domain.Entities;
 using CncJobShop.Web.Models;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
@@ -9,26 +10,29 @@ namespace CncJobShop.Web.Services
     {
         private const int TotalTableRows = 22;
 
-        public static byte[] GeneratePdf(BladesPurchaseOrderModel model, string? logoPath = null)
+        public static byte[] GeneratePdf(BladesPurchaseOrderModel model, PdfTemplate? template = null, string? logoPath = null)
         {
+            // Use template values or defaults
+            var t = template ?? GetDefaultTemplate();
+
             var document = Document.Create(container =>
             {
                 container.Page(page =>
                 {
                     page.Size(PageSizes.Letter);
-                    page.MarginTop(0.5f, Unit.Inch);
-                    page.MarginBottom(0.4f, Unit.Inch);
-                    page.MarginLeft(0.6f, Unit.Inch);
-                    page.MarginRight(0.6f, Unit.Inch);
-                    page.DefaultTextStyle(x => x.FontSize(10).FontFamily("Arial"));
+                    page.MarginTop(t.MarginTop, Unit.Inch);
+                    page.MarginBottom(t.MarginBottom, Unit.Inch);
+                    page.MarginLeft(t.MarginLeft, Unit.Inch);
+                    page.MarginRight(t.MarginRight, Unit.Inch);
+                    page.DefaultTextStyle(x => x.FontSize(t.BodyFontSize).FontFamily(t.BodyFontFamily));
 
                     page.Content().Column(col =>
                     {
                         // === HEADER ===
                         col.Item().Row(row =>
                         {
-                            row.RelativeItem().AlignBottom().Text("BUCKINGHAM TOOL")
-                                .FontSize(24).Bold().FontFamily("Old English Text MT");
+                            row.RelativeItem().AlignBottom().Text(t.CompanyName)
+                                .FontSize(t.CompanyNameFontSize).Bold().FontFamily(t.CompanyNameFontFamily);
 
                             if (!string.IsNullOrEmpty(logoPath) && File.Exists(logoPath))
                             {
@@ -37,23 +41,28 @@ namespace CncJobShop.Web.Services
                             }
                         });
 
-                        // Red horizontal line
+                        // Header line
                         col.Item().PaddingTop(2).PaddingBottom(2)
-                            .LineHorizontal(2).LineColor(Colors.Red.Medium);
+                            .LineHorizontal(t.HeaderLineThickness).LineColor(ParseHexColor(t.HeaderLineColor));
 
-                        // "Designers & Manufacturers" italic centered
-                        col.Item().AlignCenter().Text("Designers & Manufacturers")
-                            .FontSize(14).Italic().Bold().FontFamily("Script MT Bold");
+                        // Tagline (Designers & Manufacturers)
+                        if (!string.IsNullOrEmpty(t.Tagline))
+                        {
+                            col.Item().AlignCenter().Text(t.Tagline)
+                                .FontSize(14).Italic().Bold().FontFamily("Script MT Bold");
+                        }
 
-                        // Tagline
-                        col.Item().AlignCenter().PaddingBottom(4).Text(
-                            "Tools ~ Gages ~ Jigs ~ Fixtures ~ Details ~ Special Machinery and Experimental ~ Prototypes")
-                            .FontSize(8).Italic();
+                        // Subtitle
+                        if (!string.IsNullOrEmpty(t.Subtitle))
+                        {
+                            col.Item().AlignCenter().PaddingBottom(4).Text(t.Subtitle)
+                                .FontSize(8).Italic();
+                        }
 
                         // "PURCHASE ORDER" large bold centered
                         col.Item().AlignCenter().PaddingTop(8).PaddingBottom(14)
                             .Text("PURCHASE ORDER")
-                            .FontSize(20).Bold().FontFamily("Copperplate Gothic Bold");
+                            .FontSize(t.TitleFontSize).Bold().FontFamily(t.TitleFontFamily);
 
                         // === ADDRESS / INFO BOX ===
                         col.Item().PaddingBottom(10).Border(1).Row(row =>
@@ -83,12 +92,14 @@ namespace CncJobShop.Web.Services
                                 info.Item().PaddingTop(4).Row(r =>
                                 {
                                     r.AutoItem().Text("Terms: ").FontSize(12).Bold();
-                                    r.AutoItem().Text("Net 30").FontSize(12).Underline();
+                                    r.AutoItem().Text(t.DefaultPaymentTerms).FontSize(12).Underline();
                                 });
                             });
                         });
 
                         // === TABLE (bordered grid) ===
+                        var headerBgColor = ParseHexColor(t.TableHeaderBackground);
+
                         col.Item().Table(table =>
                         {
                             table.ColumnsDefinition(columns =>
@@ -100,11 +111,11 @@ namespace CncJobShop.Web.Services
                                 columns.ConstantColumn(40);   // Rev
                             });
 
-                            static IContainer CellStyle(IContainer c) =>
+                            IContainer CellStyle(IContainer c) =>
                                 c.Border(0.5f).BorderColor(Colors.Grey.Medium).PaddingVertical(3).PaddingHorizontal(5);
 
-                            static IContainer HeaderStyle(IContainer c) =>
-                                c.Border(0.5f).BorderColor(Colors.Black).Background(Colors.Grey.Lighten3)
+                            IContainer HeaderStyle(IContainer c) =>
+                                c.Border(0.5f).BorderColor(Colors.Black).Background(headerBgColor)
                                  .PaddingVertical(4).PaddingHorizontal(5);
 
                             // Header row
@@ -151,18 +162,21 @@ namespace CncJobShop.Web.Services
                     // === FOOTER ===
                     page.Footer().Column(footer =>
                     {
-                        footer.Item().LineHorizontal(1.5f).LineColor(Colors.Black);
+                        footer.Item().LineHorizontal(t.FooterLineThickness).LineColor(ParseHexColor(t.FooterLineColor));
                         footer.Item().PaddingTop(4).Row(row =>
                         {
                             row.RelativeItem().Column(left =>
                             {
-                                left.Item().Text("11915 Market Street").Italic().FontSize(10);
-                                left.Item().Text("Livonia, MI 48150").Italic().FontSize(10);
+                                left.Item().Text(t.FooterAddressLine1).Italic().FontSize(10);
+                                left.Item().Text(t.FooterAddressLine2).Italic().FontSize(10);
                             });
                             row.RelativeItem().AlignRight().Column(right =>
                             {
-                                right.Item().AlignRight().Text("Phone: 734-591-2333").Italic().FontSize(10);
-                                right.Item().AlignRight().Text("Fax: 734-591-9047").Italic().FontSize(10);
+                                right.Item().AlignRight().Text($"Phone: {t.FooterPhone}").Italic().FontSize(10);
+                                if (!string.IsNullOrEmpty(t.FooterFax))
+                                {
+                                    right.Item().AlignRight().Text($"Fax: {t.FooterFax}").Italic().FontSize(10);
+                                }
                             });
                         });
                     });
@@ -170,6 +184,58 @@ namespace CncJobShop.Web.Services
             });
 
             return document.GeneratePdf();
+        }
+
+        private static PdfTemplate GetDefaultTemplate()
+        {
+            return new PdfTemplate
+            {
+                MarginTop = 0.5f,
+                MarginBottom = 0.4f,
+                MarginLeft = 0.6f,
+                MarginRight = 0.6f,
+                CompanyName = "BUCKINGHAM TOOL",
+                CompanyNameFontFamily = "Old English Text MT",
+                CompanyNameFontSize = 24,
+                Tagline = "Designers & Manufacturers",
+                Subtitle = "Tools ~ Gages ~ Jigs ~ Fixtures ~ Details ~ Special Machinery and Experimental ~ Prototypes",
+                TitleFontFamily = "Copperplate Gothic Bold",
+                TitleFontSize = 20,
+                BodyFontFamily = "Arial",
+                BodyFontSize = 10,
+                HeaderLineColor = "#F44336",
+                HeaderLineThickness = 2f,
+                FooterLineColor = "#000000",
+                FooterLineThickness = 1.5f,
+                TableHeaderBackground = "#E0E0E0",
+                FooterAddressLine1 = "11915 Market Street",
+                FooterAddressLine2 = "Livonia, MI 48150",
+                FooterPhone = "734-591-2333",
+                FooterFax = "734-591-9047",
+                DefaultPaymentTerms = "Net 30"
+            };
+        }
+
+        private static Color ParseHexColor(string? hex)
+        {
+            if (string.IsNullOrEmpty(hex))
+                return Colors.Black;
+
+            try
+            {
+                hex = hex.TrimStart('#');
+
+                if (hex.Length == 6)
+                {
+                    var r = Convert.ToByte(hex.Substring(0, 2), 16);
+                    var g = Convert.ToByte(hex.Substring(2, 2), 16);
+                    var b = Convert.ToByte(hex.Substring(4, 2), 16);
+                    return Color.FromRGB(r, g, b);
+                }
+            }
+            catch { }
+
+            return Colors.Black;
         }
     }
 }

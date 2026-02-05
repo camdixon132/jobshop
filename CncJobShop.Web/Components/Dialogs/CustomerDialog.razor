@@ -1,0 +1,101 @@
+@using MudBlazor
+@using CncJobShop.Domain.Entities
+
+<MudDialog>
+    <DialogContent>
+        <MudForm @ref="form" @bind-IsValid="@success">
+            <MudGrid>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="Customer.Name"
+                                  Label="Customer Name"
+                                  Required="true"
+                                  RequiredError="Name is required"
+                                  Placeholder="e.g. GKN Driveline Americas"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="Customer.ContactName"
+                                  Label="Contact Name"
+                                  Placeholder="e.g. Jeff Hunter"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="Customer.AddressLine1"
+                                  Label="Address Line 1"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="Customer.AddressLine2"
+                                  Label="Address Line 2"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+                <MudItem xs="6">
+                    <MudTextField @bind-Value="Customer.City"
+                                  Label="City"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+                <MudItem xs="3">
+                    <MudTextField @bind-Value="Customer.State"
+                                  Label="State"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+                <MudItem xs="3">
+                    <MudTextField @bind-Value="Customer.ZipCode"
+                                  Label="Zip Code"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+                <MudItem xs="6">
+                    <MudTextField @bind-Value="Customer.Phone"
+                                  Label="Phone"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+                <MudItem xs="6">
+                    <MudTextField @bind-Value="Customer.Email"
+                                  Label="Email"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="Customer.DefaultPaymentTerms"
+                                  Label="Default Payment Terms"
+                                  Placeholder="e.g. NET 45 Days"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+            </MudGrid>
+        </MudForm>
+    </DialogContent>
+
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary"
+                   Variant="Variant.Filled"
+                   OnClick="Submit"
+                   Disabled="@(!success)">
+            Save
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter]
+    public Customer Customer { get; set; } = new();
+
+    private MudForm form = null!;
+    private bool success;
+
+    private async Task Submit()
+    {
+        await form.Validate();
+        if (form.IsValid)
+        {
+            MudDialog.Close(DialogResult.Ok(Customer));
+        }
+    }
+
+    private void Cancel()
+    {
+        MudDialog.Cancel();
+    }
+}

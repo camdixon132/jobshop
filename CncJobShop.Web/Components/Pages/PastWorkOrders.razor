@@ -52,6 +52,7 @@
                  @bind-SelectedItems="selectedWorkOrders">
         <Columns>
             <SelectColumn T="WorkOrder" />
+            <HierarchyColumn T="WorkOrder" />
             <PropertyColumn Property="x => x.WorkOrderNumber" Title="WO #" />
             <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
             <PropertyColumn Property="x => x.Tool.Description" Title="Description" />
@@ -74,6 +75,171 @@
             <PropertyColumn Property="x => x.WoParent" Title="WO Parent" />
             <PropertyColumn Property="x => x.OrderType" Title="Type" />
         </Columns>
+        <ChildRowContent>
+            @{
+                var wo = context.Item;
+                var milkRunHistory = woMilkRunHistory.GetValueOrDefault(wo.Id) ?? new();
+                var flowEvents = woFlowEvents.GetValueOrDefault(wo.Id) ?? new();
+                var shipEvents = flowEvents.Where(e => e.EventType == "Ship").OrderByDescending(e => e.Timestamp).ToList();
+                var inventoryEvents = flowEvents.Where(e => e.EventType == "Inventory").OrderByDescending(e => e.Timestamp).ToList();
+            }
+            <MudCard Elevation="0" Class="pa-4">
+                <MudCardContent>
+                    <MudGrid>
+                        @* Milk Run History *@
+                        <MudItem xs="12" md="4">
+                            <MudText Typo="Typo.subtitle2" Class="mb-2">
+                                <MudIcon Icon="@Icons.Material.Filled.LocalShipping" Size="Size.Small" Class="mr-1" />
+                                Milk Run Queue History (@milkRunHistory.Count)
+                            </MudText>
+                            @if (milkRunHistory.Count == 0)
+                            {
+                                <MudAlert Severity="Severity.Info" Dense="true">No milk run activity.</MudAlert>
+                            }
+                            else
+                            {
+                                <MudSimpleTable Dense="true" Striped="true" Bordered="true">
+                                    <thead>
+                                        <tr>
+                                            <th>Qty</th>
+                                            <th>Method</th>
+                                            <th>Status</th>
+                                            <th>Staged</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var item in milkRunHistory)
+                                        {
+                                            <tr>
+                                                <td>@item.Quantity</td>
+                                                <td>
+                                                    <MudChip T="string"
+                                                             Color="@(item.Method == "MILK_RUN" ? Color.Primary : Color.Warning)"
+                                                             Size="Size.Small">
+                                                        @(item.Method == "MILK_RUN" ? "Milk Run" : "UPS NDA")
+                                                    </MudChip>
+                                                </td>
+                                                <td>
+                                                    <MudChip T="string"
+                                                             Color="@(item.Status == "SHIPPED" ? Color.Success : Color.Default)"
+                                                             Size="Size.Small">
+                                                        @item.Status
+                                                    </MudChip>
+                                                </td>
+                                                <td>@item.StagedDate.ToString("yyyy-MM-dd")</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </MudSimpleTable>
+                            }
+                        </MudItem>
+
+                        @* Shipping History *@
+                        <MudItem xs="12" md="4">
+                            <MudText Typo="Typo.subtitle2" Class="mb-2">
+                                <MudIcon Icon="@Icons.Material.Filled.Send" Size="Size.Small" Class="mr-1" />
+                                Shipping History (@shipEvents.Count)
+                            </MudText>
+                            @if (shipEvents.Count == 0)
+                            {
+                                <MudAlert Severity="Severity.Info" Dense="true">No shipments recorded.</MudAlert>
+                            }
+                            else
+                            {
+                                <MudSimpleTable Dense="true" Striped="true" Bordered="true">
+                                    <thead>
+                                        <tr>
+                                            <th>Qty</th>
+                                            <th>Method</th>
+                                            <th>Release</th>
+                                            <th>Date</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var ev in shipEvents)
+                                        {
+                                            <tr>
+                                                <td>@ev.Quantity</td>
+                                                <td>
+                                                    @if (!string.IsNullOrEmpty(ev.Method))
+                                                    {
+                                                        <MudChip T="string"
+                                                                 Color="@(ev.Method == "MILK_RUN" ? Color.Primary : Color.Warning)"
+                                                                 Size="Size.Small">
+                                                            @(ev.Method == "MILK_RUN" ? "Milk Run" : "UPS NDA")
+                                                        </MudChip>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span>—</span>
+                                                    }
+                                                </td>
+                                                <td>@(ev.ReleaseNumber ?? "—")</td>
+                                                <td>@ev.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </MudSimpleTable>
+                            }
+                        </MudItem>
+
+                        @* Inventory History *@
+                        <MudItem xs="12" md="4">
+                            <MudText Typo="Typo.subtitle2" Class="mb-2">
+                                <MudIcon Icon="@Icons.Material.Filled.Inventory" Size="Size.Small" Class="mr-1" />
+                                Inventory History (@inventoryEvents.Count)
+                            </MudText>
+                            @if (inventoryEvents.Count == 0)
+                            {
+                                <MudAlert Severity="Severity.Info" Dense="true">No inventory postings.</MudAlert>
+                            }
+                            else
+                            {
+                                <MudSimpleTable Dense="true" Striped="true" Bordered="true">
+                                    <thead>
+                                        <tr>
+                                            <th>Qty</th>
+                                            <th>Notes</th>
+                                            <th>Date</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var ev in inventoryEvents)
+                                        {
+                                            <tr>
+                                                <td>@ev.Quantity</td>
+                                                <td>@(ev.Notes ?? "—")</td>
+                                                <td>@ev.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </MudSimpleTable>
+                            }
+                        </MudItem>
+                    </MudGrid>
+
+                    @* Summary Stats *@
+                    <MudDivider Class="my-3" />
+                    <MudStack Row="true" Spacing="4">
+                        <MudText Typo="Typo.body2">
+                            <strong>Planned:</strong> @wo.QuantityPlanned
+                        </MudText>
+                        <MudText Typo="Typo.body2">
+                            <strong>Shipped:</strong> @shipEvents.Sum(e => e.Quantity)
+                        </MudText>
+                        <MudText Typo="Typo.body2">
+                            <strong>To Inventory:</strong> @inventoryEvents.Sum(e => e.Quantity)
+                        </MudText>
+                        @if (wo.CreatedDate != default)
+                        {
+                            <MudText Typo="Typo.body2">
+                                <strong>Created:</strong> @wo.CreatedDate.ToLocalTime().ToString("yyyy-MM-dd")
+                            </MudText>
+                        }
+                    </MudStack>
+                </MudCardContent>
+            </MudCard>
+        </ChildRowContent>
         <PagerContent>
             <MudDataGridPager T="WorkOrder" />
         </PagerContent>
@@ -84,6 +250,8 @@
     private List<WorkOrder> workOrders = new();
     private List<WorkOrder> filteredWorkOrders = new();
     private HashSet<WorkOrder> selectedWorkOrders = new();
+    private Dictionary<int, List<MilkRunItem>> woMilkRunHistory = new();
+    private Dictionary<int, List<WOFlowEvent>> woFlowEvents = new();
     private bool loading = true;
     private string searchString = "";
     private string statusFilter = "All";
@@ -105,6 +273,26 @@
                 .Where(wo => wo.Status == "COMPLETED" || wo.Status == "CANCELLED")
                 .OrderByDescending(wo => wo.DoneDate ?? wo.CreatedDate)
                 .ToListAsync();
+
+            var woIds = workOrders.Select(wo => wo.Id).ToHashSet();
+
+            // Load milk run history (all items, including shipped)
+            var allMilkRunItems = await DbContext.MilkRunItems
+                .Where(m => m.WorkOrderId != null && woIds.Contains(m.WorkOrderId.Value))
+                .OrderByDescending(m => m.StagedDate)
+                .ToListAsync();
+            woMilkRunHistory = allMilkRunItems
+                .GroupBy(m => m.WorkOrderId!.Value)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            // Load flow events (shipping and inventory history)
+            var allFlowEvents = await DbContext.WOFlowEvents
+                .Where(e => e.WorkOrderId != null && woIds.Contains(e.WorkOrderId.Value))
+                .OrderByDescending(e => e.Timestamp)
+                .ToListAsync();
+            woFlowEvents = allFlowEvents
+                .GroupBy(e => e.WorkOrderId!.Value)
+                .ToDictionary(g => g.Key, g => g.ToList());
 
             FilterWorkOrders();
         }

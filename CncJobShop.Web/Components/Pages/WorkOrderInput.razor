@@ -1,3 +1,5 @@
+@page "/workorder-input"
+@page "/workorder-input/{PreFillReleaseId:int}"
 @using CncJobShop.Domain.Entities
 @using CncJobShop.Infrastructure.Data
 @using CncJobShop.Web.Helpers
@@ -434,6 +436,29 @@
         {
             // For non-Kanban, the WoParent is the QB Job Number
             var effectiveParent = IsNonKanban ? qbJobNumber : woParent;
+
+            // Auto-create QB Job (PurchaseOrder) if it doesn't exist
+            if (!string.IsNullOrWhiteSpace(qbJobNumber))
+            {
+                var existingPo = await DbContext.PurchaseOrders
+                    .FirstOrDefaultAsync(po => po.QbNumber == qbJobNumber);
+
+                if (existingPo == null)
+                {
+                    var newPo = new PurchaseOrder
+                    {
+                        QbNumber = qbJobNumber,
+                        CustomerName = "GKN Driveline",
+                        Status = "ACTIVE",
+                        ValidFrom = DateTime.UtcNow,
+                        ValidUntil = DateTime.UtcNow.AddYears(2),
+                        CreatedDate = DateTime.UtcNow
+                    };
+                    DbContext.PurchaseOrders.Add(newPo);
+                    await DbContext.SaveChangesAsync();
+                    Snackbar.Add($"QB Job {qbJobNumber} auto-created", Severity.Info);
+                }
+            }
 
             // Find the max existing line number for this parent to avoid duplicates
             var existingLineNums = await DbContext.WorkOrders

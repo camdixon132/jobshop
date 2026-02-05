@@ -1,0 +1,620 @@
+@page "/qb-jobs/{QbNumber}"
+@using MudBlazor
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Helpers
+@using Microsoft.EntityFrameworkCore
+@inject ApplicationDbContext DbContext
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+
+<PageTitle>QB Job @QbNumber</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="mt-4">
+    @if (isLoading)
+    {
+        <MudProgressLinear Indeterminate="true" />
+    }
+    else if (job == null)
+    {
+        <MudAlert Severity="Severity.Error">QB Job @QbNumber not found</MudAlert>
+    }
+    else
+    {
+        <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                <MudIconButton Icon="@Icons.Material.Filled.ArrowBack" OnClick="GoBack" />
+                <MudText Typo="Typo.h4">QB Job: @QbNumber</MudText>
+                <MudChip T="string" Size="Size.Small" Color="@GetJobTypeColor(job.JobType)">@(job.JobType ?? "Kanban")</MudChip>
+                <MudChip T="string" Size="Size.Small" Color="@GetStatusColor(job.Status)">@job.Status</MudChip>
+            </MudStack>
+            <MudStack Row="true" Spacing="2">
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="LoadData">
+                    Refresh
+                </MudButton>
+            </MudStack>
+        </MudStack>
+
+        <!-- Summary Cards -->
+        <MudGrid Class="mb-4">
+            <MudItem xs="12" sm="6" md="2">
+                <MudPaper Class="pa-4" Elevation="2">
+                    <MudStack>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Customer</MudText>
+                        <MudText Typo="Typo.h6">@job.CustomerName</MudText>
+                    </MudStack>
+                </MudPaper>
+            </MudItem>
+            <MudItem xs="12" sm="6" md="2">
+                <MudPaper Class="pa-4" Elevation="2">
+                    <MudStack>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Customer PO #</MudText>
+                        <MudText Typo="Typo.h6">@(job.CustomerPoNumber ?? "—")</MudText>
+                    </MudStack>
+                </MudPaper>
+            </MudItem>
+            <MudItem xs="12" sm="6" md="2">
+                <MudPaper Class="pa-4" Elevation="2">
+                    <MudStack>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">GKN Job #</MudText>
+                        <MudText Typo="Typo.h6">@(gknJobNumber ?? "—")</MudText>
+                    </MudStack>
+                </MudPaper>
+            </MudItem>
+            <MudItem xs="12" sm="6" md="2">
+                <MudPaper Class="pa-4" Elevation="2">
+                    <MudStack>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Valid Until</MudText>
+                        <MudText Typo="Typo.h6">@job.ValidUntil.ToString("yyyy-MM-dd")</MudText>
+                    </MudStack>
+                </MudPaper>
+            </MudItem>
+            <MudItem xs="12" sm="6" md="2">
+                <MudPaper Class="pa-4" Elevation="2">
+                    <MudStack>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Total Tools</MudText>
+                        <MudText Typo="Typo.h6">@toolSummaries.Count</MudText>
+                    </MudStack>
+                </MudPaper>
+            </MudItem>
+            <MudItem xs="12" sm="6" md="2">
+                <MudPaper Class="pa-4" Elevation="2">
+                    <MudStack>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Total Releases</MudText>
+                        <MudText Typo="Typo.h6">@releases.Count</MudText>
+                    </MudStack>
+                </MudPaper>
+            </MudItem>
+        </MudGrid>
+
+        <!-- Totals Row -->
+        <MudPaper Class="pa-4 mb-4" Elevation="1">
+            <MudStack Row="true" Justify="Justify.SpaceAround">
+                <MudStack AlignItems="AlignItems.Center">
+                    <MudText Typo="Typo.h4" Color="Color.Primary">@toolSummaries.Sum(t => t.TotalOrdered)</MudText>
+                    <MudText Typo="Typo.caption">Total Ordered</MudText>
+                </MudStack>
+                <MudStack AlignItems="AlignItems.Center">
+                    <MudText Typo="Typo.h4" Color="Color.Info">@toolSummaries.Sum(t => t.TotalReleased)</MudText>
+                    <MudText Typo="Typo.caption">Total Released</MudText>
+                </MudStack>
+                <MudStack AlignItems="AlignItems.Center">
+                    <MudText Typo="Typo.h4" Color="Color.Success">@toolSummaries.Sum(t => t.TotalShipped)</MudText>
+                    <MudText Typo="Typo.caption">Total Shipped</MudText>
+                </MudStack>
+                <MudStack AlignItems="AlignItems.Center">
+                    <MudText Typo="Typo.h4" Color="Color.Warning">@toolSummaries.Sum(t => t.InProcess)</MudText>
+                    <MudText Typo="Typo.caption">In Process</MudText>
+                </MudStack>
+                <MudStack AlignItems="AlignItems.Center">
+                    <MudText Typo="Typo.h4" Color="Color.Secondary">@toolSummaries.Sum(t => t.InInventory)</MudText>
+                    <MudText Typo="Typo.caption">In Inventory</MudText>
+                </MudStack>
+                <MudStack AlignItems="AlignItems.Center">
+                    <MudText Typo="Typo.h4" Color="@(toolSummaries.Sum(t => t.Remaining) > 0 ? Color.Error : Color.Success)">
+                        @toolSummaries.Sum(t => t.Remaining)
+                    </MudText>
+                    <MudText Typo="Typo.caption">Remaining</MudText>
+                </MudStack>
+            </MudStack>
+        </MudPaper>
+
+        <!-- Tools Table -->
+        <MudPaper Class="pa-4 mb-4">
+            <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-3">
+                <MudText Typo="Typo.h6">Tools</MudText>
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Primary"
+                           StartIcon="@Icons.Material.Filled.Add"
+                           Size="Size.Small"
+                           OnClick="AddTool">
+                    Add Tool
+                </MudButton>
+            </MudStack>
+            @if (toolSummaries.Count == 0)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true">No tools on this QB Job. Click "Add Tool" to add tools and their ordered quantities.</MudAlert>
+            }
+            else
+            {
+                <MudDataGrid T="ToolSummary" Items="@toolSummaries" Dense="true" Hover="true" Striped="true"
+                             SortMode="SortMode.Multiple">
+                    <Columns>
+                        <PropertyColumn Property="x => x.ToolCode" Title="Tool Code">
+                            <CellTemplate>
+                                <MudLink Href="@($"/tool/{context.Item.ToolId}")" Target="_blank">
+                                    @context.Item.ToolCode
+                                </MudLink>
+                            </CellTemplate>
+                        </PropertyColumn>
+                        <PropertyColumn Property="x => x.Description" Title="Description" />
+                        <PropertyColumn Property="x => x.DieType" Title="Die Type" />
+                        <PropertyColumn Property="x => x.TotalOrdered" Title="Ordered">
+                            <CellTemplate>
+                                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+                                    <MudText>@context.Item.TotalOrdered</MudText>
+                                    <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                                                   Size="Size.Small"
+                                                   OnClick="@(() => EditToolOrdered(context.Item))" />
+                                </MudStack>
+                            </CellTemplate>
+                        </PropertyColumn>
+                        <PropertyColumn Property="x => x.TotalReleased" Title="Released">
+                            <CellTemplate>
+                                <MudText Color="Color.Info">@context.Item.TotalReleased</MudText>
+                            </CellTemplate>
+                        </PropertyColumn>
+                        <PropertyColumn Property="x => x.TotalShipped" Title="Shipped">
+                            <CellTemplate>
+                                <MudText Color="Color.Success">@context.Item.TotalShipped</MudText>
+                            </CellTemplate>
+                        </PropertyColumn>
+                        <PropertyColumn Property="x => x.InProcess" Title="In Process">
+                            <CellTemplate>
+                                <MudText Color="Color.Warning">@context.Item.InProcess</MudText>
+                            </CellTemplate>
+                        </PropertyColumn>
+                        <PropertyColumn Property="x => x.InInventory" Title="Inventory">
+                            <CellTemplate>
+                                <MudText Color="Color.Secondary">@context.Item.InInventory</MudText>
+                            </CellTemplate>
+                        </PropertyColumn>
+                        <PropertyColumn Property="x => x.Remaining" Title="Remaining">
+                            <CellTemplate>
+                                <MudText Color="@(context.Item.Remaining > 0 ? Color.Error : Color.Success)">
+                                    @context.Item.Remaining
+                                </MudText>
+                            </CellTemplate>
+                        </PropertyColumn>
+                        <PropertyColumn Property="x => x.OpenWOs" Title="Open WOs" />
+                        <TemplateColumn Title="Actions" Sortable="false">
+                            <CellTemplate>
+                                <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                               Size="Size.Small"
+                                               Color="Color.Error"
+                                               OnClick="@(() => DeleteTool(context.Item))" />
+                            </CellTemplate>
+                        </TemplateColumn>
+                    </Columns>
+                </MudDataGrid>
+            }
+        </MudPaper>
+
+        <!-- Releases Table with Expandable Line Items -->
+        <MudPaper Class="pa-4 mb-4">
+            <MudText Typo="Typo.h6" Class="mb-3">Releases</MudText>
+            @if (releases.Count == 0)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true">No releases for this QB Job</MudAlert>
+            }
+            else
+            {
+                <MudDataGrid T="Release" Items="@releases" Dense="true" Hover="true" Striped="true">
+                    <Columns>
+                        <HierarchyColumn T="Release" />
+                        <PropertyColumn Property="x => x.ReleaseNumber" Title="Release #">
+                            <CellTemplate>
+                                <MudLink Href="@($"/releases?search={context.Item.ReleaseNumber}")" Target="_blank">
+                                    @context.Item.ReleaseNumber
+                                </MudLink>
+                            </CellTemplate>
+                        </PropertyColumn>
+                        <PropertyColumn Property="x => x.ReleaseDate" Title="Release Date" Format="yyyy-MM-dd" />
+                        <PropertyColumn Property="x => x.DueDate" Title="Due Date" Format="yyyy-MM-dd" />
+                        <PropertyColumn Property="x => x.Status" Title="Status">
+                            <CellTemplate>
+                                <MudChip T="string" Size="Size.Small" Color="@GetReleaseStatusColor(context.Item.Status)">
+                                    @context.Item.Status
+                                </MudChip>
+                            </CellTemplate>
+                        </PropertyColumn>
+                        <TemplateColumn Title="Lines">
+                            <CellTemplate>
+                                @context.Item.LineItems.Count
+                            </CellTemplate>
+                        </TemplateColumn>
+                        <TemplateColumn Title="Qty Released">
+                            <CellTemplate>
+                                @context.Item.LineItems.Sum(li => li.QuantityOrdered)
+                            </CellTemplate>
+                        </TemplateColumn>
+                    </Columns>
+                    <ChildRowContent>
+                        @{
+                            var release = context.Item;
+                        }
+                        <MudCard Elevation="0" Class="pa-4">
+                            <MudCardHeader>
+                                <MudText Typo="Typo.h6">Line Items for @release.ReleaseNumber</MudText>
+                            </MudCardHeader>
+                            <MudCardContent>
+                                <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+                                    <thead>
+                                        <tr>
+                                            <th>Tool Code</th>
+                                            <th>Description</th>
+                                            <th style="text-align:right">Released</th>
+                                            <th style="text-align:right">Shipped</th>
+                                            <th style="text-align:right">Remaining</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var li in release.LineItems)
+                                        {
+                                            <tr>
+                                                <td>
+                                                    <MudLink Href="@($"/tool/{li.ToolId}")" Target="_blank">
+                                                        @li.Tool?.ToolCode
+                                                    </MudLink>
+                                                </td>
+                                                <td>@li.Tool?.Description</td>
+                                                <td style="text-align:right">@li.QuantityOrdered</td>
+                                                <td style="text-align:right">@li.QuantityShipped</td>
+                                                <td style="text-align:right">
+                                                    @{
+                                                        var remaining = li.QuantityOrdered - li.QuantityShipped;
+                                                    }
+                                                    <MudText Color="@(remaining > 0 ? Color.Warning : Color.Success)">
+                                                        @remaining
+                                                    </MudText>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </MudSimpleTable>
+                            </MudCardContent>
+                        </MudCard>
+                    </ChildRowContent>
+                </MudDataGrid>
+            }
+        </MudPaper>
+
+        <!-- Work Orders Table -->
+        <MudPaper Class="pa-4">
+            <MudText Typo="Typo.h6" Class="mb-3">Open Work Orders</MudText>
+            @if (workOrders.Count == 0)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true">No open work orders for this QB Job</MudAlert>
+            }
+            else
+            {
+                <MudDataGrid T="WorkOrder" Items="@workOrders" Dense="true" Hover="true" Striped="true">
+                    <Columns>
+                        <PropertyColumn Property="x => x.WorkOrderNumber" Title="WO #" />
+                        <PropertyColumn Property="x => x.Tool.ToolCode" Title="Tool" />
+                        <PropertyColumn Property="x => x.QuantityPlanned" Title="Qty" />
+                        <PropertyColumn Property="x => x.Status" Title="Status">
+                            <CellTemplate>
+                                <MudChip T="string" Size="Size.Small" Color="@GetWoStatusColor(context.Item.Status)">
+                                    @context.Item.Status
+                                </MudChip>
+                            </CellTemplate>
+                        </PropertyColumn>
+                        <PropertyColumn Property="x => x.DueDate" Title="Due Date" Format="yyyy-MM-dd" />
+                        <PropertyColumn Property="x => x.CreatedDate" Title="Created" Format="yyyy-MM-dd" />
+                    </Columns>
+                </MudDataGrid>
+            }
+        </MudPaper>
+    }
+</MudContainer>
+
+@code {
+    [Parameter]
+    public string QbNumber { get; set; } = "";
+
+    private PurchaseOrder? job;
+    private string? gknJobNumber;
+    private List<ToolSummary> toolSummaries = new();
+    private List<Release> releases = new();
+    private List<WorkOrder> workOrders = new();
+    private List<PurchaseOrderTool> purchaseOrderTools = new();
+    private bool isLoading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task LoadData()
+    {
+        isLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            // Get the QB Job (PurchaseOrder)
+            job = await DbContext.PurchaseOrders
+                .FirstOrDefaultAsync(po => po.QbNumber == QbNumber);
+
+            if (job == null)
+            {
+                isLoading = false;
+                return;
+            }
+
+            // Get GKN Job # from tools
+            gknJobNumber = await DbContext.Tools
+                .Where(t => t.QbJobNumber == QbNumber && !string.IsNullOrEmpty(t.JobNumber))
+                .Select(t => t.JobNumber)
+                .FirstOrDefaultAsync();
+
+            // Get PurchaseOrderTools (tools with ordered quantities for this QB Job)
+            purchaseOrderTools = await DbContext.PurchaseOrderTools
+                .Include(pot => pot.Tool)
+                .Where(pot => pot.PurchaseOrderId == job.Id)
+                .ToListAsync();
+
+            // Get releases for this QB Job with line items and tools
+            releases = await DbContext.Releases
+                .Include(r => r.LineItems)
+                    .ThenInclude(li => li.Tool)
+                .Where(r => r.PurchaseOrderId == job.Id)
+                .OrderByDescending(r => r.ReleaseDate)
+                .ToListAsync();
+
+            // Hydrate release line items with shipped quantities
+            var allLineItems = releases.SelectMany(r => r.LineItems).ToList();
+            await KanbanCalculator.HydrateReleaseLineItems(DbContext, allLineItems);
+
+            // Get released quantities by tool (from release line items)
+            var releasedByTool = allLineItems
+                .GroupBy(li => li.ToolId)
+                .ToDictionary(g => g.Key, g => g.Sum(li => li.QuantityOrdered));
+
+            // Get shipped quantities by tool from WOFlowEvents
+            var releaseIds = releases.Select(r => r.Id).ToList();
+            var shippedEvents = await DbContext.WOFlowEvents
+                .Where(e => e.EventType == "Ship" && e.ReleaseId != null)
+                .Where(e => releaseIds.Contains(e.ReleaseId!.Value))
+                .AsNoTracking()
+                .ToListAsync();
+
+            var shippedByTool = shippedEvents
+                .GroupBy(e => e.ToolId)
+                .ToDictionary(g => g.Key, g => g.Sum(e => e.Quantity));
+
+            // Get work orders for this QB Job
+            workOrders = await DbContext.WorkOrders
+                .Include(wo => wo.Tool)
+                .Where(wo => wo.QbJobNumber == QbNumber && wo.Status != "SHIPPED" && wo.Status != "CANCELLED")
+                .OrderByDescending(wo => wo.CreatedDate)
+                .AsNoTracking()
+                .ToListAsync();
+
+            var inProcessByTool = workOrders
+                .GroupBy(wo => wo.ToolId)
+                .ToDictionary(g => g.Key, g => g.Sum(wo => wo.QuantityPlanned));
+
+            // Get inventory quantities for all tools on this PO
+            var toolIds = purchaseOrderTools.Select(pot => pot.ToolId).ToList();
+            var inventoryEvents = await DbContext.WOFlowEvents
+                .Where(e => e.EventType == "Inventory")
+                .Where(e => toolIds.Contains(e.ToolId))
+                .AsNoTracking()
+                .ToListAsync();
+
+            var inventoryByTool = inventoryEvents
+                .GroupBy(e => e.ToolId)
+                .ToDictionary(g => g.Key, g => g.Sum(e => e.Quantity));
+
+            // Subtract shipped from inventory
+            foreach (var toolId in shippedByTool.Keys)
+            {
+                if (inventoryByTool.ContainsKey(toolId))
+                    inventoryByTool[toolId] -= shippedByTool[toolId];
+            }
+
+            // Build tool summaries from PurchaseOrderTools
+            toolSummaries = purchaseOrderTools.Select(pot =>
+            {
+                var toolId = pot.ToolId;
+                releasedByTool.TryGetValue(toolId, out var released);
+                shippedByTool.TryGetValue(toolId, out var shipped);
+                inProcessByTool.TryGetValue(toolId, out var inProcess);
+                inventoryByTool.TryGetValue(toolId, out var inventory);
+                if (inventory < 0) inventory = 0;
+
+                return new ToolSummary
+                {
+                    PurchaseOrderToolId = pot.Id,
+                    ToolId = toolId,
+                    ToolCode = pot.Tool?.ToolCode ?? "",
+                    Description = pot.Tool?.Description ?? "",
+                    DieType = pot.Tool?.DieType ?? "",
+                    TotalOrdered = pot.QuantityOrdered,
+                    TotalReleased = released,
+                    TotalShipped = shipped,
+                    InProcess = inProcess,
+                    InInventory = inventory,
+                    OpenWOs = workOrders.Count(wo => wo.ToolId == toolId)
+                };
+            })
+            .OrderBy(t => t.ToolCode)
+            .ToList();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading data: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task AddTool()
+    {
+        if (job == null) return;
+
+        var existingToolIds = purchaseOrderTools.Select(pot => pot.ToolId).ToList();
+        var parameters = new DialogParameters
+        {
+            ["IsNew"] = true,
+            ["PurchaseOrderId"] = job.Id,
+            ["ExistingToolIds"] = existingToolIds
+        };
+
+        var options = new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true };
+        var dialog = await DialogService.ShowAsync<Dialogs.QbJobToolDialog>("Add Tool", parameters, options);
+        var result = await dialog.Result;
+
+        if (result != null && !result.Canceled && result.Data is PurchaseOrderTool newTool)
+        {
+            try
+            {
+                DbContext.PurchaseOrderTools.Add(newTool);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Added {newTool.Tool?.ToolCode} with qty {newTool.QuantityOrdered}", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error adding tool: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task EditToolOrdered(ToolSummary tool)
+    {
+        var pot = await DbContext.PurchaseOrderTools
+            .Include(p => p.Tool)
+            .FirstOrDefaultAsync(p => p.Id == tool.PurchaseOrderToolId);
+
+        if (pot == null)
+        {
+            Snackbar.Add("Tool not found", Severity.Error);
+            return;
+        }
+
+        var parameters = new DialogParameters
+        {
+            ["PurchaseOrderTool"] = pot,
+            ["IsNew"] = false
+        };
+
+        var options = new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true };
+        var dialog = await DialogService.ShowAsync<Dialogs.QbJobToolDialog>("Edit Tool Quantity", parameters, options);
+        var result = await dialog.Result;
+
+        if (result != null && !result.Canceled && result.Data is PurchaseOrderTool updated)
+        {
+            try
+            {
+                pot.QuantityOrdered = updated.QuantityOrdered;
+                pot.Notes = updated.Notes;
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Updated {pot.Tool?.ToolCode} to qty {pot.QuantityOrdered}", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error updating tool: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task DeleteTool(ToolSummary tool)
+    {
+        var confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            $"Remove {tool.ToolCode} from this QB Job?",
+            yesText: "Delete", cancelText: "Cancel");
+
+        if (confirm != true) return;
+
+        try
+        {
+            var pot = await DbContext.PurchaseOrderTools.FindAsync(tool.PurchaseOrderToolId);
+            if (pot != null)
+            {
+                DbContext.PurchaseOrderTools.Remove(pot);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Removed {tool.ToolCode}", Severity.Success);
+                await LoadData();
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error removing tool: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private void GoBack() => Navigation.NavigateTo("/qb-jobs");
+
+    private Color GetStatusColor(string status) => status switch
+    {
+        "ACTIVE" => Color.Success,
+        "EXPIRED" => Color.Warning,
+        "CANCELLED" => Color.Error,
+        _ => Color.Default
+    };
+
+    private Color GetReleaseStatusColor(string status) => status switch
+    {
+        "OPEN" => Color.Info,
+        "PARTIAL" => Color.Warning,
+        "FULFILLED" => Color.Success,
+        "CANCELLED" => Color.Error,
+        _ => Color.Default
+    };
+
+    private Color GetWoStatusColor(string status) => status switch
+    {
+        "ACTIVE" => Color.Info,
+        "WIP" => Color.Warning,
+        "COMPLETE" => Color.Success,
+        _ => Color.Default
+    };
+
+    private Color GetJobTypeColor(string? jobType) => jobType switch
+    {
+        "Kanban" => Color.Primary,
+        "Spot Buy" => Color.Secondary,
+        "Prototype" => Color.Tertiary,
+        _ => Color.Default
+    };
+
+    private class ToolSummary
+    {
+        public int PurchaseOrderToolId { get; set; }
+        public int ToolId { get; set; }
+        public string ToolCode { get; set; } = "";
+        public string Description { get; set; } = "";
+        public string DieType { get; set; } = "";
+        public int TotalOrdered { get; set; }
+        public int TotalReleased { get; set; }
+        public int TotalShipped { get; set; }
+        public int InProcess { get; set; }
+        public int InInventory { get; set; }
+        public int Remaining => TotalOrdered - TotalShipped;
+        public int OpenWOs { get; set; }
+    }
+}

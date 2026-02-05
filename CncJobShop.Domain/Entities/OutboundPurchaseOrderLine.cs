@@ -33,6 +33,24 @@ namespace CncJobShop.Domain.Entities
         public int ReceivedQuantity { get; set; }
         public DateTime? ReceivedDate { get; set; }
 
+        // Snapshot fields for PDF regeneration (immutable after PO creation)
+        [MaxLength(50)]
+        public string? DieType { get; set; }
+
+        public int? SteamGrooveCount { get; set; }
+
+        [MaxLength(20)]
+        public string? Revision { get; set; }
+
+        [MaxLength(50)]
+        public string? MaterialType { get; set; }
+
+        [Column(TypeName = "decimal(10,4)")]
+        public decimal? StockOd { get; set; }
+
+        [Column(TypeName = "decimal(10,4)")]
+        public decimal? StockLength { get; set; }
+
         [ForeignKey("OutboundPurchaseOrderId")]
         public virtual OutboundPurchaseOrder OutboundPurchaseOrder { get; set; } = null!;
 

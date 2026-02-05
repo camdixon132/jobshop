@@ -9,8 +9,7 @@
 @inject ApplicationDbContext DbContext
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
-@inject TabManager TabManager
-@inject IJSRuntime JSRuntime
+@inject IJSRuntime JS
 @inject IWebHostEnvironment Env
 @rendermode InteractiveServer
 
@@ -436,10 +435,9 @@
         _ => Color.Default
     };
 
-    private void OpenNewWorkOrderTab()
+    private async Task OpenNewWorkOrderTab()
     {
-        TabManager.OpenTab("New Work Order", Icons.Material.Filled.NoteAdd,
-            typeof(WorkOrderInput), singleton: false);
+        await JS.InvokeVoidAsync("openInNewTab", "/workorder-input");
     }
 
     private async Task OpenEditWorkOrderDialog(WorkOrder wo)
@@ -513,64 +511,45 @@
             var seq = existingCount + 1;
             var poNumber = $"{prefix}{seq}";
 
-            // Build PDF model — read spec fields directly from Tool
-            var model = new BladesPurchaseOrderModel
-            {
-                PoNumber = poNumber,
-                WoParent = first.WoParent ?? "",
-                Date = DateTime.Now,
-                Lines = wos.Select(wo =>
-                {
-                    var toolCode = wo.Tool?.ToolCode?.Trim() ?? "";
-                    var itemPart = (wo.Tool?.IsKanban == true && !string.IsNullOrEmpty(wo.Tool?.QbJobNumber))
-                        ? $"{wo.Tool.QbJobNumber}{wo.WorkOrderNumber}"
-                        : wo.WorkOrderNumber;
-                    return new BladesPurchaseOrderLine
-                    {
-                        WorkOrderNumber = itemPart,
-                        Quantity = wo.QuantityPlanned,
-                        ToolCode = toolCode,
-                        DieType = wo.Tool?.DieType ?? "",
-                        SteamGrooveCount = wo.Tool?.SteamGrooveCount,
-                        Revision = wo.Tool?.Revision ?? ""
-                    };
-                }).ToList()
-            };
-
-            var logoPath = Path.Combine(Env.WebRootPath, "images", "bt-logo.jpeg");
-            var pdfBytes = BladesPurchaseOrderPdfService.GeneratePdf(model, logoPath);
-            var pdfFileName = $"{poNumber} Blades PO.pdf";
-
-            // Create OutboundPurchaseOrder record
+            // Create OutboundPurchaseOrder record (PDF generated on-demand)
             var po = new OutboundPurchaseOrder
             {
                 PoNumber = poNumber,
                 VendorType = "Blades",
                 VendorName = "Blades Tool",
                 CreatedDate = DateTime.UtcNow,
-                Status = "OPEN",
-                PdfData = pdfBytes,
-                PdfFileName = pdfFileName
+                Status = "OPEN"
             };
             DbContext.OutboundPurchaseOrders.Add(po);
 
-            // Create OutboundPurchaseOrderLine records
+            // Create OutboundPurchaseOrderLine records with snapshot data for PDF regeneration
             var lineNum = 1;
             foreach (var wo in wos)
             {
                 var toolCode = wo.Tool?.ToolCode?.Trim() ?? "";
+                var dieType = wo.Tool?.DieType;
                 var sgCount = wo.Tool?.SteamGrooveCount;
-                var desc = $"{toolCode} {wo.Tool?.DieType ?? ""}{(sgCount.HasValue ? $" SG: {sgCount}" : "")}".Trim();
+                var revision = wo.Tool?.Revision;
+                var desc = $"{toolCode} {dieType ?? ""}{(sgCount.HasValue ? $" SG: {sgCount}" : "")}".Trim();
+
+                // Compute the item/part number for the PO line
+                var itemPart = (wo.Tool?.IsKanban == true && !string.IsNullOrEmpty(wo.Tool?.QbJobNumber))
+                    ? $"{wo.Tool.QbJobNumber}{wo.WorkOrderNumber}"
+                    : wo.WorkOrderNumber;
 
                 po.Lines.Add(new OutboundPurchaseOrderLine
                 {
                     WorkOrderId = wo.Id,
-                    WorkOrderNumber = wo.WorkOrderNumber,
+                    WorkOrderNumber = itemPart,
                     ToolId = wo.ToolId,
                     ToolCode = toolCode,
                     Quantity = wo.QuantityPlanned,
                     Description = desc,
-                    LineNumber = lineNum++
+                    LineNumber = lineNum++,
+                    // Snapshot fields for PDF regeneration
+                    DieType = dieType,
+                    SteamGrooveCount = sgCount,
+                    Revision = revision
                 });
             }
 
@@ -594,7 +573,7 @@
             await DbContext.SaveChangesAsync();
 
             // Trigger download
-            await JSRuntime.InvokeVoidAsync("open", $"/api/outbound-po/{po.Id}/pdf");
+            await JS.InvokeVoidAsync("open", $"/api/outbound-po/{po.Id}/pdf");
 
             Snackbar.Add($"Blades PO {poNumber} created with {wos.Count} line(s).", Severity.Success);
             selectedWorkOrders.Clear();
@@ -651,75 +630,53 @@
             var woNumber = woParent.StartsWith("W", StringComparison.OrdinalIgnoreCase)
                 ? woParent.Substring(1) : woParent;
 
-            // Build PDF model — read spec fields directly from Tool
-            var model = new SbsmOrderModel
-            {
-                PoNumber = poNumber,
-                WoNumber = woNumber,
-                Date = DateTime.Now,
-                DeliveryDate = wos.Where(wo => wo.DueDate.HasValue).Select(wo => wo.DueDate).FirstOrDefault(),
-                Lines = wos.Select(wo =>
-                {
-                    var toolCode = wo.Tool?.ToolCode?.Trim() ?? "";
-
-                    var size = wo.Tool?.StockOd != null ? $"{FormatFraction(wo.Tool.StockOd.Value)}\" Dia." : "";
-                    var length = wo.Tool?.StockLength != null ? $"{FormatFraction(wo.Tool.StockLength.Value)}\"" : "";
-
-                    string woLine;
-                    if (wo.Tool?.IsKanban == true && !string.IsNullOrEmpty(wo.Tool?.QbJobNumber))
-                    {
-                        woLine = $"{wo.Tool.QbJobNumber}{wo.WorkOrderNumber}";
-                    }
-                    else
-                    {
-                        woLine = wo.WorkOrderNumber;
-                        if (!string.IsNullOrEmpty(woParent) && woLine.StartsWith(woParent + "-", StringComparison.OrdinalIgnoreCase))
-                            woLine = woNumber + "-" + woLine.Substring(woParent.Length + 1);
-                    }
-
-                    return new SbsmOrderLine
-                    {
-                        Pieces = wo.QuantityPlanned,
-                        WoLineNumber = woLine,
-                        Grade = wo.Tool?.MaterialType ?? "H13",
-                        Size = size,
-                        Length = length
-                    };
-                }).ToList()
-            };
-
-            var pdfBytes = SbsmOrderPdfService.GeneratePdf(model);
-            var pdfFileName = $"{poNumber} SBSM PO.pdf";
-
-            // Create OutboundPurchaseOrder record
+            // Create OutboundPurchaseOrder record (PDF generated on-demand)
             var po = new OutboundPurchaseOrder
             {
                 PoNumber = poNumber,
                 VendorType = "SBSM",
                 VendorName = "SBSM",
                 CreatedDate = DateTime.UtcNow,
-                Status = "OPEN",
-                PdfData = pdfBytes,
-                PdfFileName = pdfFileName
+                Status = "OPEN"
             };
             DbContext.OutboundPurchaseOrders.Add(po);
 
-            // Create OutboundPurchaseOrderLine records
+            // Create OutboundPurchaseOrderLine records with snapshot data for PDF regeneration
             var lineNum = 1;
             foreach (var wo in wos)
             {
                 var toolCode = wo.Tool?.ToolCode?.Trim() ?? "";
-                var desc = $"{toolCode} {wo.Tool?.MaterialType ?? "H13"}".Trim();
+                var materialType = wo.Tool?.MaterialType ?? "H13";
+                var stockOd = wo.Tool?.StockOd;
+                var stockLength = wo.Tool?.StockLength;
+                var desc = $"{toolCode} {materialType}".Trim();
+
+                // Compute the WO line number for the PO line
+                string woLine;
+                if (wo.Tool?.IsKanban == true && !string.IsNullOrEmpty(wo.Tool?.QbJobNumber))
+                {
+                    woLine = $"{wo.Tool.QbJobNumber}{wo.WorkOrderNumber}";
+                }
+                else
+                {
+                    woLine = wo.WorkOrderNumber;
+                    if (!string.IsNullOrEmpty(woParent) && woLine.StartsWith(woParent + "-", StringComparison.OrdinalIgnoreCase))
+                        woLine = woNumber + "-" + woLine.Substring(woParent.Length + 1);
+                }
 
                 po.Lines.Add(new OutboundPurchaseOrderLine
                 {
                     WorkOrderId = wo.Id,
-                    WorkOrderNumber = wo.WorkOrderNumber,
+                    WorkOrderNumber = woLine,
                     ToolId = wo.ToolId,
                     ToolCode = toolCode,
                     Quantity = wo.QuantityPlanned,
                     Description = desc,
-                    LineNumber = lineNum++
+                    LineNumber = lineNum++,
+                    // Snapshot fields for PDF regeneration
+                    MaterialType = materialType,
+                    StockOd = stockOd,
+                    StockLength = stockLength
                 });
             }
 
@@ -743,7 +700,7 @@
             await DbContext.SaveChangesAsync();
 
             // Trigger download
-            await JSRuntime.InvokeVoidAsync("open", $"/api/outbound-po/{po.Id}/pdf");
+            await JS.InvokeVoidAsync("open", $"/api/outbound-po/{po.Id}/pdf");
 
             Snackbar.Add($"SBSM PO {poNumber} created with {wos.Count} line(s).", Severity.Success);
             selectedWorkOrders.Clear();
@@ -1235,17 +1192,9 @@
         }
     }
 
-    private void OpenToolDrillDown(Tool? tool)
+    private async Task OpenToolDrillDown(Tool? tool)
     {
         if (tool == null) return;
-        var parameters = new Dictionary<string, object>
-        {
-            ["ToolId"] = tool.Id
-        };
-        TabManager.OpenTab($"Drill Down: {tool.ToolCode}",
-            Icons.Material.Filled.ZoomIn,
-            typeof(Pages.ToolDrillDown),
-            parameters,
-            singleton: false);
+        await JS.InvokeVoidAsync("openInNewTab", $"/tool/{tool.Id}");
     }
 }

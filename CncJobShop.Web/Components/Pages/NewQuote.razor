@@ -1,0 +1,747 @@
+@page "/new-quote"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Models
+@using CncJobShop.Web.Services
+@using CncJobShop.Web.Components.Dialogs
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@using System.Diagnostics
+@inject ApplicationDbContext DbContext
+@inject ISnackbar Snackbar
+@inject IWebHostEnvironment Env
+@inject IConfiguration Configuration
+@inject IDialogService DialogService
+@inject IJSRuntime JS
+@rendermode InteractiveServer
+
+<PageTitle>New Quote</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-2">New Quote</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">
+    Upload a customer ZIP file containing PDFs and CAD files. Part numbers and title block data will be extracted automatically.
+    <strong>Double-click</strong> any row to edit details.
+</MudText>
+
+@* ─── Phase A: Upload ─── *@
+@if (phase == Phase.Upload || phase == Phase.Extracting)
+{
+    <MudPaper Elevation="2" Class="pa-4 mb-4">
+        <MudGrid Spacing="3">
+            <MudItem xs="12" sm="4">
+                <MudTextField T="string"
+                              @bind-Value="quoteNumber"
+                              Label="Quote Number"
+                              Variant="Variant.Outlined"
+                              HelperText="Will auto-fill from GKN drawing # if found" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudTextField T="string"
+                              @bind-Value="quotedBy"
+                              Label="Quoted By"
+                              Variant="Variant.Outlined" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudCheckBox T="bool" @bind-Value="isKanban" Label="Kanban Tools" Color="Color.Primary" />
+            </MudItem>
+            <MudItem xs="12">
+                <div @ref="dropZoneElement"
+                     class="drop-zone @(isDragging ? "drop-zone-dragging" : "")"
+                     @ondragenter="OnDragEnter"
+                     @ondragleave="OnDragLeave">
+                    <InputFile @ref="inputFile"
+                               OnChange="OnFileSelected"
+                               accept=".zip"
+                               disabled="@(phase == Phase.Extracting)"
+                               class="drop-zone-input" />
+                    @if (phase == Phase.Extracting)
+                    {
+                        <MudProgressCircular Indeterminate="true" Size="Size.Large" Color="Color.Primary" Class="mb-3" />
+                        <MudText Typo="Typo.h6">Extracting...</MudText>
+                    }
+                    else
+                    {
+                        <MudIcon Icon="@Icons.Material.Filled.CloudUpload"
+                                 Style="font-size: 4rem;"
+                                 Color="@(isDragging ? Color.Primary : Color.Default)"
+                                 Class="mb-3" />
+                        <MudText Typo="Typo.h6" Color="@(isDragging ? Color.Primary : Color.Default)">
+                            @(isDragging ? "Drop ZIP file here" : "Drag & drop ZIP file here")
+                        </MudText>
+                        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                            or click to browse
+                        </MudText>
+                    }
+                </div>
+            </MudItem>
+        </MudGrid>
+    </MudPaper>
+}
+
+@* ─── Warnings ─── *@
+@if (warnings.Count > 0)
+{
+    <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-4">
+        @foreach (var w in warnings)
+        {
+            <div>@w</div>
+        }
+    </MudAlert>
+}
+
+@* ─── Phase C: Preview ─── *@
+@if (phase == Phase.Preview || phase == Phase.Committing)
+{
+    <MudPaper Elevation="2" Class="pa-4 mb-4">
+        <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-3">
+            <MudText Typo="Typo.h6">
+                Extracted Parts (@parts.Count total, @parts.Count(p => p.Include) selected)
+            </MudText>
+            <MudStack Row="true" Spacing="2">
+                <MudButton Variant="Variant.Outlined"
+                           Color="Color.Default"
+                           StartIcon="@Icons.Material.Filled.Refresh"
+                           OnClick="StartOver"
+                           Disabled="@(phase == Phase.Committing)">
+                    Start Over
+                </MudButton>
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Success"
+                           StartIcon="@Icons.Material.Filled.Check"
+                           OnClick="CommitParts"
+                           Disabled="@(phase == Phase.Committing || !parts.Any(p => p.Include))">
+                    @if (phase == Phase.Committing)
+                    {
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-2" />
+                        <span>Committing...</span>
+                    }
+                    else
+                    {
+                        <span>Create Quote (@parts.Count(p => p.Include) Parts)</span>
+                    }
+                </MudButton>
+            </MudStack>
+        </MudStack>
+
+        @* Quote fields (editable during preview) *@
+        <MudGrid Spacing="3" Class="mb-4">
+            <MudItem xs="12" sm="3">
+                <MudTextField T="string"
+                              @bind-Value="quoteNumber"
+                              Label="Quote Number"
+                              Variant="Variant.Outlined"
+                              Disabled="@(phase == Phase.Committing)" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField T="string"
+                              @bind-Value="quotedBy"
+                              Label="Quoted By"
+                              Variant="Variant.Outlined"
+                              Disabled="@(phase == Phase.Committing)" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField T="string"
+                              @bind-Value="gknDrawingNumber"
+                              Label="GKN Drawing #"
+                              Variant="Variant.Outlined"
+                              Disabled="@(phase == Phase.Committing)" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField T="string"
+                              @bind-Value="attentionTo"
+                              Label="Attention To"
+                              Variant="Variant.Outlined"
+                              Placeholder="e.g., Jeff Hunter"
+                              Disabled="@(phase == Phase.Committing)" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField T="string"
+                              @bind-Value="reference"
+                              Label="Reference"
+                              Variant="Variant.Outlined"
+                              Placeholder="e.g., Email 8/27/25"
+                              Disabled="@(phase == Phase.Committing)" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField T="string"
+                              @bind-Value="paymentTerms"
+                              Label="Payment Terms"
+                              Variant="Variant.Outlined"
+                              Disabled="@(phase == Phase.Committing)" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudTextField T="string"
+                              @bind-Value="leadTime"
+                              Label="Lead Time"
+                              Variant="Variant.Outlined"
+                              Placeholder="e.g., 6 weeks"
+                              Disabled="@(phase == Phase.Committing)" />
+            </MudItem>
+            <MudItem xs="12" sm="3">
+                <MudCheckBox T="bool" @bind-Value="isKanban" Label="Kanban Tools" Color="Color.Primary"
+                             Disabled="@(phase == Phase.Committing)" />
+            </MudItem>
+        </MudGrid>
+
+        <div style="overflow-x: auto;">
+            <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Style="min-width: 1600px;">
+                <thead>
+                    <tr>
+                        <th style="width: 50px">Include</th>
+                        <th style="width: 70px">Status</th>
+                        <th style="width: 110px">Tool Code</th>
+                        <th style="width: 60px">Rev</th>
+                        <th style="width: 160px">Type</th>
+                        <th style="width: 90px">Die Type</th>
+                        <th style="width: 70px">Material</th>
+                        <th style="width: 90px">Finish OD mm</th>
+                        <th style="width: 90px">Finish Len mm</th>
+                        <th style="width: 70px">Steam Grv</th>
+                        <th style="width: 140px">Extra Features</th>
+                        <th style="width: 50px">Qty</th>
+                        <th style="width: 90px">Unit Price</th>
+                        <th style="width: 110px">Total Mat. Cost</th>
+                        <th style="width: 90px">Files</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var part in parts.OrderBy(p => p.ToolCode))
+                    {
+                        <tr style="@(part.ExistsInDatabase ? "background-color: rgba(255,235,59,0.08);" : "") cursor: pointer;"
+                            @ondblclick="@(() => OpenEditDialog(part))">
+                            <td @onclick:stopPropagation="true">
+                                <MudCheckBox T="bool" @bind-Value="part.Include" Dense="true"
+                                             Disabled="@(phase == Phase.Committing)" />
+                            </td>
+                            <td>
+                                @if (part.ExistsInDatabase)
+                                {
+                                    <MudChip T="string" Color="Color.Warning" Size="Size.Small">EXISTS</MudChip>
+                                }
+                                else
+                                {
+                                    <MudChip T="string" Color="Color.Success" Size="Size.Small">NEW</MudChip>
+                                }
+                            </td>
+                            <td @onclick:stopPropagation="true">
+                                @if (part.ExistsInDatabase && part.ExistingToolId.HasValue)
+                                {
+                                    <MudLink Color="Color.Primary"
+                                             Style="cursor: pointer; font-weight: 600;"
+                                             OnClick="@(() => OpenToolDrillDown(part))">
+                                        @part.ToolCode
+                                    </MudLink>
+                                }
+                                else
+                                {
+                                    <strong>@part.ToolCode</strong>
+                                }
+                            </td>
+                            <td>
+                                <MudTextField T="string" @bind-Value="part.Revision"
+                                              Variant="Variant.Text" Margin="Margin.Dense"
+                                              Style="max-width: 50px;"
+                                              Disabled="@(phase == Phase.Committing)"
+                                              @onclick:stopPropagation="true" />
+                            </td>
+                            <td>
+                                <MudTextField T="string" @bind-Value="part.Type"
+                                              Variant="Variant.Text" Margin="Margin.Dense"
+                                              Placeholder="e.g. DIE, K1 FOR"
+                                              Disabled="@(phase == Phase.Committing)"
+                                              @onclick:stopPropagation="true" />
+                            </td>
+                            <td @onclick:stopPropagation="true">
+                                <MudSelect T="string" @bind-Value="part.InferredDieType"
+                                           Variant="Variant.Text" Margin="Margin.Dense"
+                                           Placeholder="—"
+                                           Disabled="@(phase == Phase.Committing)">
+                                    <MudSelectItem Value="@("")">—</MudSelectItem>
+                                    @foreach (var dt in DieTypes)
+                                    {
+                                        <MudSelectItem Value="@dt">@dt</MudSelectItem>
+                                    }
+                                </MudSelect>
+                            </td>
+                            <td>
+                                <MudTextField T="string" @bind-Value="part.Material"
+                                              Variant="Variant.Text" Margin="Margin.Dense"
+                                              Style="max-width: 60px;"
+                                              Disabled="@(phase == Phase.Committing)"
+                                              @onclick:stopPropagation="true" />
+                            </td>
+                            <td @onclick:stopPropagation="true">
+                                <MudNumericField T="decimal?" Value="part.FinishOdMm"
+                                                 Variant="Variant.Text" Margin="Margin.Dense"
+                                                 Format="F3"
+                                                 Immediate="true"
+                                                 ValueChanged="@((decimal? v) => OnOdChanged(part, v))"
+                                                 Disabled="@(phase == Phase.Committing)" />
+                            </td>
+                            <td @onclick:stopPropagation="true">
+                                <MudNumericField T="decimal?" Value="part.FinishLengthMm"
+                                                 Variant="Variant.Text" Margin="Margin.Dense"
+                                                 Format="F3"
+                                                 Immediate="true"
+                                                 ValueChanged="@((decimal? v) => OnLengthChanged(part, v))"
+                                                 Disabled="@(phase == Phase.Committing)" />
+                            </td>
+                            <td @onclick:stopPropagation="true">
+                                <MudSelect T="int?" @bind-Value="part.SteamGrooveCount"
+                                           Variant="Variant.Text" Margin="Margin.Dense"
+                                           Placeholder="—"
+                                           Disabled="@(phase == Phase.Committing)">
+                                    <MudSelectItem T="int?" Value="@((int?)null)">—</MudSelectItem>
+                                    <MudSelectItem T="int?" Value="@((int?)3)">3 SG</MudSelectItem>
+                                    <MudSelectItem T="int?" Value="@((int?)4)">4 SG</MudSelectItem>
+                                    <MudSelectItem T="int?" Value="@((int?)6)">6 SG</MudSelectItem>
+                                </MudSelect>
+                            </td>
+                            <td @onclick:stopPropagation="true">
+                                <MudTextField T="string" @bind-Value="part.AdditionalFeatures"
+                                              Variant="Variant.Text" Margin="Margin.Dense"
+                                              Placeholder="HT, MILL, CVD..."
+                                              Disabled="@(phase == Phase.Committing)" />
+                            </td>
+                            <td @onclick:stopPropagation="true">
+                                <MudNumericField T="int" @bind-Value="part.Quantity"
+                                                 Variant="Variant.Text" Margin="Margin.Dense"
+                                                 Min="1"
+                                                 Style="max-width: 50px;"
+                                                 Disabled="@(phase == Phase.Committing)" />
+                            </td>
+                            <td @onclick:stopPropagation="true">
+                                <MudNumericField T="decimal" @bind-Value="part.UnitPrice"
+                                                 Variant="Variant.Text" Margin="Margin.Dense"
+                                                 Format="C2" Adornment="Adornment.Start" AdornmentText="$"
+                                                 Disabled="@(phase == Phase.Committing)" />
+                            </td>
+                            <td>
+                                @if (part.TotalMaterialCost.HasValue)
+                                {
+                                    <MudText Typo="Typo.body2" Color="Color.Primary">$@part.TotalMaterialCost.Value.ToString("F2")</MudText>
+                                }
+                                else
+                                {
+                                    <MudText Typo="Typo.body2" Color="Color.Secondary">—</MudText>
+                                }
+                            </td>
+                            <td @onclick:stopPropagation="true">
+                                <MudStack Row="true" Spacing="1">
+                                    @if (part.PdfFileName != null)
+                                    {
+                                        <MudTooltip Text="@($"Open {part.PdfFileName}")">
+                                            <MudIconButton Icon="@Icons.Material.Filled.PictureAsPdf"
+                                                           Size="Size.Small" Color="Color.Error"
+                                                           OnClick="@(() => OpenFile(part.PdfFileName))" />
+                                        </MudTooltip>
+                                    }
+                                    @if (part.StpFileName != null)
+                                    {
+                                        <MudTooltip Text="@($"Open {part.StpFileName}")">
+                                            <MudIconButton Icon="@Icons.Material.Filled.InsertDriveFile"
+                                                           Size="Size.Small" Color="Color.Info"
+                                                           OnClick="@(() => OpenFile(part.StpFileName))" />
+                                        </MudTooltip>
+                                    }
+                                    @if (part.SatFileName != null)
+                                    {
+                                        <MudTooltip Text="@($"Open {part.SatFileName}")">
+                                            <MudIconButton Icon="@Icons.Material.Filled.ViewInAr"
+                                                           Size="Size.Small" Color="Color.Secondary"
+                                                           OnClick="@(() => OpenFile(part.SatFileName))" />
+                                        </MudTooltip>
+                                    }
+                                </MudStack>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        </div>
+    </MudPaper>
+}
+
+@* ─── Phase D: Done ─── *@
+@if (phase == Phase.Done)
+{
+    <MudPaper Elevation="2" Class="pa-4 mb-4">
+        <MudAlert Severity="Severity.Success" Class="mb-3">
+            Quote #@createdQuoteNumber created: @commitCreated tools added, @commitUpdated tools updated.
+        </MudAlert>
+
+        @if (commitErrors.Count > 0)
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-3">
+                @foreach (var err in commitErrors)
+                {
+                    <div>@err</div>
+                }
+            </MudAlert>
+        }
+
+        <MudStack Row="true" Spacing="2">
+            <MudButton Variant="Variant.Filled"
+                       Color="Color.Primary"
+                       StartIcon="@Icons.Material.Filled.Refresh"
+                       OnClick="StartOver">
+                Create Another Quote
+            </MudButton>
+            <MudButton Variant="Variant.Outlined"
+                       Color="Color.Secondary"
+                       StartIcon="@Icons.Material.Filled.List"
+                       OnClick="OpenQuotesList">
+                View All Quotes
+            </MudButton>
+        </MudStack>
+    </MudPaper>
+}
+
+@* ─── Log ─── *@
+@if (logMessages.Count > 0)
+{
+    <MudPaper Elevation="2" Class="pa-4">
+        <MudText Typo="Typo.h6" Class="mb-2">Log</MudText>
+        <MudPaper Outlined="true" Class="pa-3"
+                  Style="max-height: 300px; overflow-y: auto; font-family: monospace; font-size: 0.8125rem; background-color: #0d1117; color: #c9d1d9;">
+            @foreach (var msg in logMessages)
+            {
+                <div style="@(msg.StartsWith("WARNING") || msg.StartsWith("Could not") ? "color: #d29922;" : msg.StartsWith("ERROR") ? "color: #f85149;" : msg.Contains("created") || msg.Contains("Extracted") || msg.Contains("Committed") ? "color: #3fb950;" : "")">
+                    @msg
+                </div>
+            }
+        </MudPaper>
+    </MudPaper>
+}
+
+@code {
+    private enum Phase { Upload, Extracting, Preview, Committing, Done }
+    private Phase phase = Phase.Upload;
+    private bool isDragging = false;
+
+    // Drop zone references
+    private ElementReference dropZoneElement;
+    private InputFile? inputFile;
+
+    // Official die types (same as ToolDialog)
+    private static readonly string[] DieTypes =
+    {
+        "Bell Die", "Bottle Die", "Comp Ring Assy", "Die Spacer", "Drive Plug",
+        "Housing", "Inner Liner", "Inner Punch", "Insert", "Insert Sleeve",
+        "KO Pin", "Punch", "Pusher", "Stem Die", "Stripper Pin"
+    };
+
+    // Quote metadata
+    private string quoteNumber = "";
+    private string quotedBy = "";
+    private string gknDrawingNumber = "";
+    private string attentionTo = "";
+    private string reference = "";
+    private string paymentTerms = "NET 45 Days";
+    private string leadTime = "6 weeks";
+    private bool isKanban = false;
+
+    // Material cost settings
+    private decimal stockCostPerLb = 3.85m;
+    private decimal heatTreatCostPerLb = 1.50m;
+
+    // Extraction results
+    private List<QuotePartExtraction> parts = new();
+    private string tempFolder = "";
+    private List<string> warnings = new();
+    private List<string> logMessages = new();
+
+    // Commit results
+    private int commitCreated = 0;
+    private int commitUpdated = 0;
+    private string createdQuoteNumber = "";
+    private List<string> commitErrors = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Load material cost settings
+        var h13 = await DbContext.MaterialTypes.FirstOrDefaultAsync(m => m.Name == "H13");
+        if (h13 != null)
+        {
+            stockCostPerLb = h13.StockCostPerLb;
+            heatTreatCostPerLb = h13.HeatTreatCostPerLb;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && inputFile != null)
+        {
+            // Initialize the JavaScript drop zone handler
+            await JS.InvokeVoidAsync("initDropZone", dropZoneElement, inputFile.Element);
+        }
+    }
+
+    private void OnDragEnter()
+    {
+        isDragging = true;
+    }
+
+    private void OnDragLeave()
+    {
+        isDragging = false;
+    }
+
+    private async Task OnFileSelected(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        await OnZipUploaded(file);
+    }
+
+    private async Task OnZipUploaded(IBrowserFile file)
+    {
+        if (file == null) return;
+
+        phase = Phase.Extracting;
+        warnings.Clear();
+        logMessages.Clear();
+        StateHasChanged();
+
+        try
+        {
+            await using var stream = file.OpenReadStream(maxAllowedSize: 50 * 1024 * 1024);
+
+            // Copy to a MemoryStream since ZipArchive needs seekable stream
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            ms.Position = 0;
+
+            var service = new QuoteZipService(DbContext);
+            var result = await service.ProcessZipFile(ms, file.Name);
+
+            parts = result.Parts;
+            tempFolder = result.TempFolder;
+            warnings = result.Warnings;
+            logMessages = service.Log.ToList();
+
+            // Auto-fill GKN drawing # and quote number from extracted data
+            var firstGkn = parts.FirstOrDefault(p => !string.IsNullOrEmpty(p.GknDrawingNumber))?.GknDrawingNumber;
+            if (!string.IsNullOrEmpty(firstGkn))
+            {
+                gknDrawingNumber = firstGkn;
+                if (string.IsNullOrEmpty(quoteNumber))
+                    quoteNumber = firstGkn;
+            }
+
+            // Calculate material costs for parts with dimensions
+            foreach (var part in parts)
+            {
+                RecalculateMaterialCost(part);
+            }
+
+            if (parts.Count == 0)
+            {
+                Snackbar.Add("No tool files found in the ZIP.", Severity.Warning);
+                phase = Phase.Upload;
+            }
+            else
+            {
+                var existCount = parts.Count(p => p.ExistsInDatabase);
+                var newCount = parts.Count(p => !p.ExistsInDatabase);
+                Snackbar.Add($"Found {parts.Count} parts ({newCount} new, {existCount} existing).", Severity.Success);
+                phase = Phase.Preview;
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error processing ZIP: {ex.Message}", Severity.Error);
+            logMessages.Add($"ERROR: {ex.Message}");
+            phase = Phase.Upload;
+        }
+
+        StateHasChanged();
+    }
+
+    private void OnOdChanged(QuotePartExtraction part, decimal? od)
+    {
+        part.FinishOdMm = od;
+        RecalculateMaterialCost(part);
+        StateHasChanged();
+    }
+
+    private void OnLengthChanged(QuotePartExtraction part, decimal? length)
+    {
+        part.FinishLengthMm = length;
+        RecalculateMaterialCost(part);
+        StateHasChanged();
+    }
+
+    private void RecalculateMaterialCost(QuotePartExtraction part)
+    {
+        part.TotalMaterialCost = QuoteZipService.CalculateMaterialCost(
+            part.FinishOdMm,
+            part.FinishLengthMm,
+            part.InferredDieType,
+            stockCostPerLb,
+            heatTreatCostPerLb);
+    }
+
+    private async Task OpenEditDialog(QuotePartExtraction part)
+    {
+        if (phase == Phase.Committing) return;
+
+        var parameters = new DialogParameters
+        {
+            ["Part"] = part,
+            ["TempFolder"] = tempFolder,
+            ["StockCostPerLb"] = stockCostPerLb,
+            ["HeatTreatCostPerLb"] = heatTreatCostPerLb,
+            ["OnOpenFile"] = EventCallback.Factory.Create<string>(this, OpenFile)
+        };
+
+        var options = new DialogOptions
+        {
+            CloseOnEscapeKey = true,
+            MaxWidth = MaxWidth.Medium,
+            FullWidth = true
+        };
+
+        var dialog = await DialogService.ShowAsync<QuotePartEditDialog>($"Edit Part", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled)
+        {
+            RecalculateMaterialCost(part);
+            StateHasChanged();
+        }
+    }
+
+    private void OpenFile(string? fileName)
+    {
+        if (string.IsNullOrEmpty(fileName) || string.IsNullOrEmpty(tempFolder)) return;
+
+        var filePath = Path.Combine(tempFolder, fileName);
+        if (File.Exists(filePath))
+        {
+            try
+            {
+                // Open the file with the default application
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = filePath,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Could not open file: {ex.Message}", Severity.Error);
+            }
+        }
+        else
+        {
+            Snackbar.Add($"File not found: {fileName}", Severity.Warning);
+        }
+    }
+
+    private async Task CommitParts()
+    {
+        phase = Phase.Committing;
+        StateHasChanged();
+
+        try
+        {
+            var basePath = Configuration["DocumentsBasePath"] ?? "ToolDocuments";
+            if (!Path.IsPathRooted(basePath))
+            {
+                var kanbanRoot = Directory.GetParent(Env.ContentRootPath)?.FullName ?? Env.ContentRootPath;
+                basePath = Path.Combine(kanbanRoot, basePath);
+            }
+
+            var service = new QuoteZipService(DbContext);
+            var result = await service.CommitParts(parts, tempFolder, basePath, isKanban,
+                quoteNumber, quotedBy, gknDrawingNumber, attentionTo, reference, paymentTerms, leadTime);
+
+            commitCreated = result.Created;
+            commitUpdated = result.Updated;
+            commitErrors = result.Errors;
+            createdQuoteNumber = quoteNumber;
+            logMessages.AddRange(service.Log);
+
+            if (commitErrors.Count == 0)
+                Snackbar.Add($"Quote #{quoteNumber} created with {commitCreated + commitUpdated} parts!", Severity.Success);
+            else
+                Snackbar.Add($"Quote created with {commitErrors.Count} errors.", Severity.Warning);
+
+            phase = Phase.Done;
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Commit failed: {ex.Message}", Severity.Error);
+            logMessages.Add($"ERROR: {ex.Message}");
+            phase = Phase.Preview;
+        }
+
+        StateHasChanged();
+    }
+
+    private void StartOver()
+    {
+        phase = Phase.Upload;
+        parts.Clear();
+        warnings.Clear();
+        logMessages.Clear();
+        commitErrors.Clear();
+        commitCreated = 0;
+        commitUpdated = 0;
+        createdQuoteNumber = "";
+        tempFolder = "";
+        quoteNumber = "";
+        quotedBy = "";
+        gknDrawingNumber = "";
+        StateHasChanged();
+    }
+
+    private async Task OpenToolDrillDown(QuotePartExtraction part)
+    {
+        if (part.ExistingToolId.HasValue)
+        {
+            await JS.InvokeVoidAsync("openInNewTab", $"/tool/{part.ExistingToolId.Value}");
+        }
+    }
+
+    private async Task OpenQuotesList()
+    {
+        await JS.InvokeVoidAsync("openInNewTab", "/quotes");
+    }
+}
+
+<style>
+    .drop-zone {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 2rem;
+        min-height: 150px;
+        border: 2px dashed var(--mud-palette-lines-default);
+        border-radius: 8px;
+        cursor: pointer;
+        transition: all 0.2s ease;
+        position: relative;
+    }
+
+    .drop-zone:hover {
+        border-color: var(--mud-palette-primary);
+        background-color: rgba(25, 118, 210, 0.04);
+    }
+
+    .drop-zone-dragging {
+        border-color: var(--mud-palette-primary);
+        background-color: rgba(25, 118, 210, 0.08);
+    }
+
+    .drop-zone-input {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        opacity: 0;
+        cursor: pointer;
+    }
+</style>

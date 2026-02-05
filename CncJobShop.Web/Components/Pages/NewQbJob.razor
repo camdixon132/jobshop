@@ -1,0 +1,379 @@
+@page "/new-qb-job"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+@rendermode InteractiveServer
+
+<MudText Typo="Typo.h4" Class="mb-2">New QB Job</MudText>
+<MudText Typo="Typo.body2" Class="mb-4">Create a new QB Job (blanket purchase order) with tools and ordered quantities.</MudText>
+
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudText Typo="Typo.h6" Class="mb-3">Job Information</MudText>
+    <MudGrid>
+        <MudItem xs="12" sm="4">
+            <MudTextField T="string" @bind-Value="qbNumber" Label="QB Number" Variant="Variant.Outlined"
+                          Required="true" RequiredError="QB Number is required" />
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudAutocomplete T="Customer"
+                             Value="@selectedCustomer"
+                             SearchFunc="@SearchCustomers"
+                             ToStringFunc="@(c => c?.Name ?? "")"
+                             ValueChanged="@OnCustomerSelected"
+                             Label="Customer"
+                             Variant="Variant.Outlined"
+                             Clearable="true"
+                             ResetValueOnEmptyText="true"
+                             Required="true"
+                             RequiredError="Customer is required" />
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudTextField T="string" @bind-Value="customerPoNumber" Label="Customer PO Number" Variant="Variant.Outlined" />
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudSelect T="string" @bind-Value="jobType" Label="Job Type" Variant="Variant.Outlined">
+                <MudSelectItem Value="@("Kanban")">Kanban</MudSelectItem>
+                <MudSelectItem Value="@("Spot Buy")">Spot Buy</MudSelectItem>
+                <MudSelectItem Value="@("Prototype")">Prototype</MudSelectItem>
+            </MudSelect>
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudDatePicker @bind-Date="validFrom" Label="Valid From" Variant="Variant.Outlined" />
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudDatePicker @bind-Date="validUntil" Label="Valid Until" Variant="Variant.Outlined" />
+        </MudItem>
+    </MudGrid>
+</MudPaper>
+
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudText Typo="Typo.h6" Class="mb-3">Bill To Address</MudText>
+    <MudText Typo="Typo.body2" Class="mb-3" Color="Color.Secondary">
+        Auto-filled from customer selection. You can edit if needed.
+    </MudText>
+    <MudGrid>
+        <MudItem xs="12" sm="6">
+            <MudTextField T="string" @bind-Value="billToContact" Label="Contact Name" Variant="Variant.Outlined" />
+        </MudItem>
+        <MudItem xs="12" sm="6">
+            <MudTextField T="string" @bind-Value="billToPhone" Label="Phone" Variant="Variant.Outlined" />
+        </MudItem>
+        <MudItem xs="12" sm="6">
+            <MudTextField T="string" @bind-Value="billToAddress1" Label="Address Line 1" Variant="Variant.Outlined" />
+        </MudItem>
+        <MudItem xs="12" sm="6">
+            <MudTextField T="string" @bind-Value="billToAddress2" Label="Address Line 2" Variant="Variant.Outlined" />
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudTextField T="string" @bind-Value="billToCity" Label="City" Variant="Variant.Outlined" />
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudTextField T="string" @bind-Value="billToState" Label="State" Variant="Variant.Outlined" />
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudTextField T="string" @bind-Value="billToZip" Label="Zip Code" Variant="Variant.Outlined" />
+        </MudItem>
+    </MudGrid>
+</MudPaper>
+
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-3">
+        <MudText Typo="Typo.h6">Tool Lines</MudText>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="AddLine">
+            Add Tool
+        </MudButton>
+    </MudStack>
+
+    @if (toolLines.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info">No tools added yet. Click "Add Tool" to add tools with their ordered quantities.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+            <thead>
+                <tr>
+                    <th style="width: 40px;">#</th>
+                    <th style="min-width: 300px;">Tool</th>
+                    <th style="width: 150px; text-align:right;">Ordered Qty</th>
+                    <th style="min-width: 200px;">Notes</th>
+                    <th style="width: 50px;"></th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (int i = 0; i < toolLines.Count; i++)
+                {
+                    var idx = i;
+                    var line = toolLines[idx];
+                    <tr>
+                        <td>@(idx + 1)</td>
+                        <td>
+                            <MudAutocomplete T="Tool"
+                                             Value="@line.SelectedTool"
+                                             SearchFunc="@SearchTools"
+                                             ToStringFunc="@(t => t == null ? "" : $"{t.ToolCode} - {t.Description}")"
+                                             ValueChanged="@((Tool t) => OnToolSelected(idx, t))"
+                                             Variant="Variant.Outlined"
+                                             Margin="Margin.Dense"
+                                             Dense="true"
+                                             Clearable="true"
+                                             ResetValueOnEmptyText="true"
+                                             CoerceText="false"
+                                             CoerceValue="false" />
+                        </td>
+                        <td>
+                            <MudNumericField T="int" @bind-Value="line.Quantity" Variant="Variant.Outlined"
+                                             Margin="Margin.Dense" Min="0" />
+                        </td>
+                        <td>
+                            <MudTextField T="string" @bind-Value="line.Notes" Variant="Variant.Outlined"
+                                          Margin="Margin.Dense" />
+                        </td>
+                        <td>
+                            <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" Size="Size.Small"
+                                           OnClick="@(() => RemoveLine(idx))" />
+                        </td>
+                    </tr>
+                }
+            </tbody>
+            <tfoot>
+                <tr>
+                    <td colspan="2" style="text-align: right;"><strong>Total:</strong></td>
+                    <td style="text-align: right;"><strong>@toolLines.Sum(l => l.Quantity)</strong></td>
+                    <td colspan="2"></td>
+                </tr>
+            </tfoot>
+        </MudSimpleTable>
+    }
+</MudPaper>
+
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudText Typo="Typo.h6" Class="mb-3">Notes</MudText>
+    <MudTextField T="string" @bind-Value="notes" Variant="Variant.Outlined" Lines="3" />
+</MudPaper>
+
+<MudStack Row="true" Spacing="2" Justify="Justify.FlexEnd">
+    <MudButton Variant="Variant.Outlined" OnClick="Cancel">Cancel</MudButton>
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Save"
+               Disabled="@saving" StartIcon="@Icons.Material.Filled.Save">
+        @if (saving)
+        {
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-2" />
+            <span>Saving...</span>
+        }
+        else
+        {
+            <span>Save QB Job</span>
+        }
+    </MudButton>
+</MudStack>
+
+@code {
+    // Job Information
+    private string qbNumber = "";
+    private Customer? selectedCustomer;
+    private string? customerPoNumber;
+    private string jobType = "Kanban";
+    private DateTime? validFrom = DateTime.Today;
+    private DateTime? validUntil = DateTime.Today.AddYears(2);
+
+    // Bill To
+    private string? billToContact;
+    private string? billToPhone;
+    private string? billToAddress1;
+    private string? billToAddress2;
+    private string? billToCity;
+    private string? billToState;
+    private string? billToZip;
+
+    // Notes
+    private string? notes;
+
+    // Tool Lines
+    private List<ToolLine> toolLines = new();
+
+    // State
+    private bool saving = false;
+
+    private class ToolLine
+    {
+        public Tool? SelectedTool { get; set; }
+        public int Quantity { get; set; } = 0;
+        public string? Notes { get; set; }
+    }
+
+    private async Task<IEnumerable<Customer>> SearchCustomers(string value, CancellationToken ct)
+    {
+        var query = DbContext.Customers.AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            var search = value.ToLower();
+            query = query.Where(c => c.Name.ToLower().Contains(search));
+        }
+
+        return await query
+            .OrderBy(c => c.Name)
+            .Take(20)
+            .ToListAsync(ct);
+    }
+
+    private void OnCustomerSelected(Customer? customer)
+    {
+        selectedCustomer = customer;
+
+        if (customer != null)
+        {
+            // Auto-fill bill-to address from customer
+            billToContact = customer.ContactName;
+            billToPhone = customer.Phone;
+            billToAddress1 = customer.AddressLine1;
+            billToAddress2 = customer.AddressLine2;
+            billToCity = customer.City;
+            billToState = customer.State;
+            billToZip = customer.ZipCode;
+        }
+    }
+
+    private async Task<IEnumerable<Tool>> SearchTools(string value, CancellationToken ct)
+    {
+        var query = DbContext.Tools
+            .Where(t => t.IsActive);
+
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            var search = value.ToLower();
+            query = query.Where(t =>
+                (t.ToolCode != null && t.ToolCode.ToLower().Contains(search)) ||
+                (t.Description != null && t.Description.ToLower().Contains(search)));
+        }
+
+        return await query
+            .OrderBy(t => t.ToolCode)
+            .Take(20)
+            .ToListAsync(ct);
+    }
+
+    private void OnToolSelected(int index, Tool? tool)
+    {
+        if (index >= 0 && index < toolLines.Count)
+        {
+            toolLines[index].SelectedTool = tool;
+        }
+    }
+
+    private void AddLine()
+    {
+        toolLines.Add(new ToolLine());
+    }
+
+    private void RemoveLine(int index)
+    {
+        if (index >= 0 && index < toolLines.Count)
+        {
+            toolLines.RemoveAt(index);
+        }
+    }
+
+    private void Cancel()
+    {
+        Navigation.NavigateTo("/qb-jobs");
+    }
+
+    private async Task Save()
+    {
+        // Validation
+        if (string.IsNullOrWhiteSpace(qbNumber))
+        {
+            Snackbar.Add("QB Number is required", Severity.Error);
+            return;
+        }
+
+        if (selectedCustomer == null)
+        {
+            Snackbar.Add("Customer is required", Severity.Error);
+            return;
+        }
+
+        // Check for duplicate QB Number
+        var existingPo = await DbContext.PurchaseOrders
+            .FirstOrDefaultAsync(po => po.QbNumber == qbNumber.Trim());
+        if (existingPo != null)
+        {
+            Snackbar.Add($"QB Number {qbNumber} already exists", Severity.Error);
+            return;
+        }
+
+        // Check for tools without selection
+        var invalidLines = toolLines.Where(l => l.SelectedTool == null).ToList();
+        if (invalidLines.Any())
+        {
+            Snackbar.Add("Please select a tool for all lines or remove empty lines", Severity.Error);
+            return;
+        }
+
+        // Check for duplicate tools
+        var toolIds = toolLines.Where(l => l.SelectedTool != null).Select(l => l.SelectedTool!.Id).ToList();
+        if (toolIds.Count != toolIds.Distinct().Count())
+        {
+            Snackbar.Add("Duplicate tools detected. Each tool can only appear once.", Severity.Error);
+            return;
+        }
+
+        saving = true;
+        StateHasChanged();
+
+        try
+        {
+            // Create the PurchaseOrder (QB Job)
+            var purchaseOrder = new PurchaseOrder
+            {
+                QbNumber = qbNumber.Trim(),
+                CustomerName = selectedCustomer.Name,
+                CustomerPoNumber = customerPoNumber?.Trim(),
+                JobType = jobType,
+                Status = "ACTIVE",
+                ValidFrom = validFrom.HasValue ? DateTime.SpecifyKind(validFrom.Value, DateTimeKind.Utc) : DateTime.UtcNow,
+                ValidUntil = validUntil.HasValue ? DateTime.SpecifyKind(validUntil.Value, DateTimeKind.Utc) : DateTime.UtcNow.AddYears(2),
+                Notes = notes?.Trim(),
+                CreatedDate = DateTime.UtcNow
+            };
+
+            DbContext.PurchaseOrders.Add(purchaseOrder);
+            await DbContext.SaveChangesAsync();
+
+            // Create PurchaseOrderTools for each tool line
+            foreach (var line in toolLines.Where(l => l.SelectedTool != null))
+            {
+                var pot = new PurchaseOrderTool
+                {
+                    PurchaseOrderId = purchaseOrder.Id,
+                    ToolId = line.SelectedTool!.Id,
+                    QuantityOrdered = line.Quantity,
+                    Notes = line.Notes?.Trim(),
+                    CreatedDate = DateTime.UtcNow
+                };
+                DbContext.PurchaseOrderTools.Add(pot);
+            }
+
+            await DbContext.SaveChangesAsync();
+
+            Snackbar.Add($"QB Job {qbNumber} created with {toolLines.Count} tool(s)", Severity.Success);
+            Navigation.NavigateTo($"/qb-jobs/{qbNumber}");
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error saving QB Job: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            saving = false;
+            StateHasChanged();
+        }
+    }
+}

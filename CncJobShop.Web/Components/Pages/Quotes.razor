@@ -1,0 +1,375 @@
+@page "/quotes"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject IJSRuntime JS
+@rendermode InteractiveServer
+
+<PageTitle>Quotes</PageTitle>
+
+<MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudText Typo="Typo.h4">Quotes</MudText>
+    <MudButton Variant="Variant.Filled"
+               Color="Color.Primary"
+               StartIcon="@Icons.Material.Filled.Add"
+               OnClick="OpenNewQuote">
+        New Quote
+    </MudButton>
+</MudStack>
+
+@if (loading)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudPaper Elevation="2" Class="pa-4 mb-4">
+        <MudStack Row="true" Spacing="3" Class="mb-3">
+            <MudTextField T="string" @bind-Value="searchText" Label="Search"
+                          Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Adornment="Adornment.End" AdornmentIcon="@Icons.Material.Filled.Search"
+                          Immediate="true" DebounceInterval="300"
+                          Style="max-width: 300px;" />
+            <MudSelect T="string" @bind-Value="statusFilter" Label="Status"
+                       Variant="Variant.Outlined" Margin="Margin.Dense"
+                       Style="max-width: 150px;">
+                <MudSelectItem Value="@("")">All</MudSelectItem>
+                <MudSelectItem Value="@("DRAFT")">Draft</MudSelectItem>
+                <MudSelectItem Value="@("SENT")">Sent</MudSelectItem>
+                <MudSelectItem Value="@("ACCEPTED")">Accepted</MudSelectItem>
+                <MudSelectItem Value="@("REJECTED")">Rejected</MudSelectItem>
+            </MudSelect>
+        </MudStack>
+
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true">
+            <thead>
+                <tr>
+                    <th>Quote #</th>
+                    <th>GKN Drawing #</th>
+                    <th>Date</th>
+                    <th>Quoted By</th>
+                    <th>Customer</th>
+                    <th>Status</th>
+                    <th>PO Received</th>
+                    <th>Parts</th>
+                    <th style="width: 120px;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var quote in FilteredQuotes)
+                {
+                    <tr>
+                        <td>
+                            <MudLink Color="Color.Primary"
+                                     Style="cursor: pointer; font-weight: bold;"
+                                     OnClick="@(() => OpenQuoteDrillDown(quote))">
+                                @quote.QuoteNumber
+                            </MudLink>
+                        </td>
+                        <td>@(quote.GknDrawingNumber ?? "—")</td>
+                        <td>@quote.QuoteDate.ToLocalTime().ToString("MM/dd/yyyy")</td>
+                        <td>@(quote.QuotedBy ?? "—")</td>
+                        <td>@(quote.CustomerName ?? "GKN Automotive")</td>
+                        <td>
+                            <MudChip T="string" Color="@GetStatusColor(quote.Status)" Size="Size.Small">
+                                @quote.Status
+                            </MudChip>
+                        </td>
+                        <td>
+                            @if (quote.PoReceived)
+                            {
+                                <MudChip T="string" Color="Color.Success" Size="Size.Small">Yes</MudChip>
+                            }
+                            else
+                            {
+                                <MudChip T="string" Color="Color.Default" Size="Size.Small">No</MudChip>
+                            }
+                        </td>
+                        <td>@quote.LineItems.Count</td>
+                        <td>
+                            <MudStack Row="true" Spacing="1">
+                                <MudTooltip Text="Quick View">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Visibility"
+                                                   Size="Size.Small" Color="Color.Primary"
+                                                   OnClick="@(() => ViewQuoteDetails(quote))" />
+                                </MudTooltip>
+                                <MudTooltip Text="Open Full Page">
+                                    <MudIconButton Icon="@Icons.Material.Filled.OpenInNew"
+                                                   Size="Size.Small" Color="Color.Secondary"
+                                                   OnClick="@(() => OpenQuoteDrillDown(quote))" />
+                                </MudTooltip>
+                                <MudTooltip Text="Download PDF">
+                                    <MudIconButton Icon="@Icons.Material.Filled.PictureAsPdf"
+                                                   Size="Size.Small" Color="Color.Info"
+                                                   OnClick="@(() => DownloadPdf(quote))" />
+                                </MudTooltip>
+                                <MudTooltip Text="Edit Status">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                                                   Size="Size.Small" Color="Color.Default"
+                                                   OnClick="@(() => EditQuoteStatus(quote))" />
+                                </MudTooltip>
+                                <MudTooltip Text="Delete">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                                   Size="Size.Small" Color="Color.Error"
+                                                   OnClick="@(() => DeleteQuote(quote))" />
+                                </MudTooltip>
+                            </MudStack>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+
+        @if (!FilteredQuotes.Any())
+        {
+            <MudAlert Severity="Severity.Info" Class="mt-3">No quotes found.</MudAlert>
+        }
+    </MudPaper>
+
+    @* Quote Details Dialog *@
+    @if (selectedQuote != null)
+    {
+        <MudDialog @bind-Visible="showDetailsDialog" Options="detailsDialogOptions">
+            <TitleContent>
+                <MudText Typo="Typo.h6">
+                    <MudIcon Icon="@Icons.Material.Filled.RequestQuote" Class="mr-2" />
+                    Quote #@selectedQuote.QuoteNumber
+                </MudText>
+            </TitleContent>
+            <DialogContent>
+                <MudGrid Spacing="3" Class="mb-4">
+                    <MudItem xs="6" sm="4">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Quote Date</MudText>
+                        <MudText Typo="Typo.body1">@selectedQuote.QuoteDate.ToLocalTime().ToString("MMMM d, yyyy")</MudText>
+                    </MudItem>
+                    <MudItem xs="6" sm="4">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Quoted By</MudText>
+                        <MudText Typo="Typo.body1">@(selectedQuote.QuotedBy ?? "—")</MudText>
+                    </MudItem>
+                    <MudItem xs="6" sm="4">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Status</MudText>
+                        <MudChip T="string" Color="@GetStatusColor(selectedQuote.Status)" Size="Size.Small">
+                            @selectedQuote.Status
+                        </MudChip>
+                    </MudItem>
+                    <MudItem xs="6" sm="4">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Attention To</MudText>
+                        <MudText Typo="Typo.body1">@(selectedQuote.AttentionTo ?? "—")</MudText>
+                    </MudItem>
+                    <MudItem xs="6" sm="4">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Reference</MudText>
+                        <MudText Typo="Typo.body1">@(selectedQuote.Reference ?? "—")</MudText>
+                    </MudItem>
+                    <MudItem xs="6" sm="4">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">GKN Drawing #</MudText>
+                        <MudText Typo="Typo.body1">@(selectedQuote.GknDrawingNumber ?? "—")</MudText>
+                    </MudItem>
+                    <MudItem xs="6" sm="4">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Payment Terms</MudText>
+                        <MudText Typo="Typo.body1">@(selectedQuote.PaymentTerms ?? "NET 45 Days")</MudText>
+                    </MudItem>
+                    <MudItem xs="6" sm="4">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Lead Time</MudText>
+                        <MudText Typo="Typo.body1">@(selectedQuote.LeadTime ?? "6 weeks")</MudText>
+                    </MudItem>
+                    @if (selectedQuote.PoReceived)
+                    {
+                        <MudItem xs="6" sm="4">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">PO Number</MudText>
+                            <MudText Typo="Typo.body1">@(selectedQuote.PoNumber ?? "—")</MudText>
+                        </MudItem>
+                    }
+                </MudGrid>
+
+                <MudText Typo="Typo.h6" Class="mb-2">Line Items (@selectedQuote.LineItems.Count)</MudText>
+                <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true">
+                    <thead>
+                        <tr>
+                            <th>Tool Code</th>
+                            <th>Type</th>
+                            <th>Die Type</th>
+                            <th>Qty</th>
+                            <th>Unit Price</th>
+                            <th>Material Cost</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var line in selectedQuote.LineItems.OrderBy(l => l.Tool.ToolCode))
+                        {
+                            <tr>
+                                <td>
+                                    <MudLink Color="Color.Primary"
+                                             Style="cursor: pointer;"
+                                             @onclick="@(() => OpenToolDrillDown(line.Tool))">
+                                        @line.Tool.ToolCode
+                                    </MudLink>
+                                </td>
+                                <td>@(line.Tool.Type ?? "—")</td>
+                                <td>@(line.Tool.DieType ?? "—")</td>
+                                <td>@line.Quantity</td>
+                                <td>$@line.UnitPrice.ToString("F2")</td>
+                                <td>@(line.TotalMaterialCost.HasValue ? $"${line.TotalMaterialCost.Value:F2}" : "—")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+
+                @if (!string.IsNullOrEmpty(selectedQuote.Notes))
+                {
+                    <MudText Typo="Typo.h6" Class="mt-4 mb-2">Notes</MudText>
+                    <MudText Typo="Typo.body2">@selectedQuote.Notes</MudText>
+                }
+            </DialogContent>
+            <DialogActions>
+                <MudButton Variant="Variant.Outlined"
+                           Color="Color.Info"
+                           StartIcon="@Icons.Material.Filled.PictureAsPdf"
+                           OnClick="@(() => DownloadPdf(selectedQuote))">
+                    Download PDF
+                </MudButton>
+                <MudButton OnClick="@(() => showDetailsDialog = false)">Close</MudButton>
+            </DialogActions>
+        </MudDialog>
+    }
+}
+
+@code {
+    private bool loading = true;
+    private List<Quote> quotes = new();
+    private string searchText = "";
+    private string statusFilter = "";
+
+    private Quote? selectedQuote;
+    private bool showDetailsDialog = false;
+    private DialogOptions detailsDialogOptions = new()
+    {
+        MaxWidth = MaxWidth.Large,
+        FullWidth = true,
+        CloseOnEscapeKey = true
+    };
+
+    private IEnumerable<Quote> FilteredQuotes => quotes
+        .Where(q => string.IsNullOrEmpty(statusFilter) || q.Status == statusFilter)
+        .Where(q => string.IsNullOrEmpty(searchText) ||
+            q.QuoteNumber.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
+            (q.GknDrawingNumber?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
+            (q.QuotedBy?.Contains(searchText, StringComparison.OrdinalIgnoreCase) ?? false))
+        .OrderByDescending(q => q.QuoteDate);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task LoadData()
+    {
+        loading = true;
+        try
+        {
+            quotes = await DbContext.Quotes
+                .Include(q => q.LineItems)
+                    .ThenInclude(li => li.Tool)
+                .OrderByDescending(q => q.QuoteDate)
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading quotes: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task OpenNewQuote()
+    {
+        await JS.InvokeVoidAsync("openInNewTab", "/new-quote");
+    }
+
+    private void ViewQuoteDetails(Quote quote)
+    {
+        selectedQuote = quote;
+        showDetailsDialog = true;
+    }
+
+    private async Task EditQuoteStatus(Quote quote)
+    {
+        var parameters = new DialogParameters
+        {
+            ["Quote"] = quote
+        };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = await DialogService.ShowAsync<QuoteStatusDialog>("Edit Quote Status", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled)
+        {
+            await LoadData();
+            Snackbar.Add("Quote status updated.", Severity.Success);
+        }
+    }
+
+    private async Task DeleteQuote(Quote quote)
+    {
+        bool? confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            $"Delete Quote #{quote.QuoteNumber}? This will not delete the associated tools.",
+            yesText: "Delete",
+            cancelText: "Cancel");
+
+        if (confirm == true)
+        {
+            try
+            {
+                DbContext.Quotes.Remove(quote);
+                await DbContext.SaveChangesAsync();
+                await LoadData();
+                Snackbar.Add("Quote deleted.", Severity.Success);
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error deleting quote: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task OpenToolDrillDown(Tool tool)
+    {
+        showDetailsDialog = false;
+        await JS.InvokeVoidAsync("openInNewTab", $"/tool/{tool.Id}");
+    }
+
+    private async Task OpenQuoteDrillDown(Quote quote)
+    {
+        showDetailsDialog = false;
+        await JS.InvokeVoidAsync("openInNewTab", $"/quote/{quote.Id}");
+    }
+
+    private async Task DownloadPdf(Quote quote)
+    {
+        try
+        {
+            var url = $"/api/quotes/{quote.Id}/pdf";
+            await JS.InvokeVoidAsync("open", url, "_blank");
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error generating PDF: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private static Color GetStatusColor(string status) => status switch
+    {
+        "DRAFT" => Color.Default,
+        "SENT" => Color.Info,
+        "ACCEPTED" => Color.Success,
+        "REJECTED" => Color.Error,
+        _ => Color.Default
+    };
+}

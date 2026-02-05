@@ -1,0 +1,525 @@
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Models
+@using CncJobShop.Web.Services
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@using System.Diagnostics
+@inject ApplicationDbContext DbContext
+@inject IConfiguration Configuration
+@inject IWebHostEnvironment Env
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <TitleContent>
+        <MudStack Row="true" AlignItems="AlignItems.Center">
+            <MudIcon Icon="@Icons.Material.Filled.Edit" Class="mr-2" />
+            <MudText Typo="Typo.h6">Edit Part: @Part.ToolCode</MudText>
+            @if (Part.ExistsInDatabase)
+            {
+                <MudChip T="string" Color="Color.Warning" Size="Size.Small" Class="ml-2">EXISTS</MudChip>
+            }
+            else
+            {
+                <MudChip T="string" Color="Color.Success" Size="Size.Small" Class="ml-2">NEW</MudChip>
+            }
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <MudGrid Spacing="2">
+            @* Row 1: Tool Code, Rev, Type *@
+            <MudItem xs="12" sm="3">
+                <MudTextField T="string" @bind-Value="Part.ToolCode" Label="Tool Code"
+                              Variant="Variant.Outlined" ReadOnly="true" />
+            </MudItem>
+            <MudItem xs="6" sm="2">
+                <MudTextField T="string" @bind-Value="Part.Revision" Label="Revision"
+                              Variant="Variant.Outlined" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudTextField T="string" @bind-Value="Part.Type" Label="Type (NAME)"
+                              Variant="Variant.Outlined"
+                              HelperText="e.g., DIE, FX FOR" />
+            </MudItem>
+            <MudItem xs="6" sm="3">
+                <MudSelect T="string" @bind-Value="Part.InferredDieType" Label="Die Type"
+                           Variant="Variant.Outlined">
+                    <MudSelectItem Value="@("")">—</MudSelectItem>
+                    @foreach (var dt in DieTypes)
+                    {
+                        <MudSelectItem Value="@dt">@dt</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+
+            @* Row 2: Material, GKN Drawing # *@
+            <MudItem xs="6" sm="3">
+                <MudTextField T="string" @bind-Value="Part.Material" Label="Material"
+                              Variant="Variant.Outlined" />
+            </MudItem>
+            <MudItem xs="6" sm="3">
+                <MudTextField T="string" @bind-Value="Part.GknDrawingNumber" Label="GKN Drawing #"
+                              Variant="Variant.Outlined" />
+            </MudItem>
+
+            @* Row 3: Dimensions *@
+            <MudItem xs="6" sm="3">
+                <MudNumericField T="decimal?" Value="Part.FinishOdMm" Label="Finish OD (mm)"
+                                 Variant="Variant.Outlined" Format="F3"
+                                 ValueChanged="@((decimal? v) => OnOdChanged(v))" />
+            </MudItem>
+            <MudItem xs="6" sm="3">
+                <MudNumericField T="decimal?" Value="Part.FinishLengthMm" Label="Finish Length (mm)"
+                                 Variant="Variant.Outlined" Format="F3"
+                                 ValueChanged="@((decimal? v) => OnLengthChanged(v))" />
+            </MudItem>
+
+            @* Row 4: Steam Grooves, Extra Features *@
+            <MudItem xs="6" sm="3">
+                <MudSelect T="int?" @bind-Value="Part.SteamGrooveCount" Label="Steam Grooves"
+                           Variant="Variant.Outlined">
+                    <MudSelectItem T="int?" Value="@((int?)null)">None</MudSelectItem>
+                    <MudSelectItem T="int?" Value="@((int?)3)">3 SG</MudSelectItem>
+                    <MudSelectItem T="int?" Value="@((int?)4)">4 SG</MudSelectItem>
+                    <MudSelectItem T="int?" Value="@((int?)6)">6 SG</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="6" sm="3">
+                <MudTextField T="string" @bind-Value="Part.AdditionalFeatures" Label="Extra Features"
+                              Variant="Variant.Outlined"
+                              HelperText="e.g., HT, MILL, CVD, GRIND" />
+            </MudItem>
+
+            @* Row 5: Pricing *@
+            <MudItem xs="4" sm="2">
+                <MudNumericField T="int" Value="Part.Quantity" Label="Quantity"
+                                 Variant="Variant.Outlined" Min="1"
+                                 ValueChanged="@((int v) => OnQuantityChanged(v))" />
+            </MudItem>
+            <MudItem xs="4" sm="2">
+                <MudNumericField T="decimal" @bind-Value="Part.UnitPrice" Label="Unit Price"
+                                 Variant="Variant.Outlined" Format="F2"
+                                 Adornment="Adornment.Start" AdornmentText="$" />
+            </MudItem>
+            <MudItem xs="4" sm="2">
+                <MudNumericField T="decimal?" Value="Part.TotalMaterialCost" Label="Total Mat. Cost"
+                                 Variant="Variant.Outlined" Format="F2" ReadOnly="true"
+                                 Adornment="Adornment.Start" AdornmentText="$" />
+            </MudItem>
+
+            @* Row 6: Files *@
+            <MudItem xs="12">
+                <MudText Typo="Typo.subtitle2" Class="mb-1">Files</MudText>
+                <MudStack Row="true" Spacing="2">
+                    @if (!string.IsNullOrEmpty(Part.PdfFileName))
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Error" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Filled.PictureAsPdf"
+                                   OnClick="@(() => OpenFile(Part.PdfFileName))">
+                            @Part.PdfFileName
+                        </MudButton>
+                    }
+                    @if (!string.IsNullOrEmpty(Part.StpFileName))
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Info" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Filled.InsertDriveFile"
+                                   OnClick="@(() => OpenFile(Part.StpFileName))">
+                            @Part.StpFileName
+                        </MudButton>
+                    }
+                    @if (!string.IsNullOrEmpty(Part.SatFileName))
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Secondary" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Filled.ViewInAr"
+                                   OnClick="@(() => OpenFile(Part.SatFileName))">
+                            @Part.SatFileName
+                        </MudButton>
+                    }
+                    @if (string.IsNullOrEmpty(Part.PdfFileName) && string.IsNullOrEmpty(Part.StpFileName) && string.IsNullOrEmpty(Part.SatFileName))
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Secondary">No files associated with this part.</MudText>
+                    }
+                </MudStack>
+            </MudItem>
+
+            @* Past Price Breaks for existing tools *@
+            @if (Part.ExistsInDatabase && Part.PastPriceBreaks.Count > 0)
+            {
+                <MudItem xs="12">
+                    <MudText Typo="Typo.subtitle2" Class="mt-2 mb-1">Past Price Breaks</MudText>
+                    <MudStack Row="true" Spacing="2">
+                        @foreach (var pb in Part.PastPriceBreaks)
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Info">
+                                @pb.Quantity pc: $@pb.Price.ToString("F2")
+                            </MudChip>
+                        }
+                    </MudStack>
+                </MudItem>
+            }
+        </MudGrid>
+
+        @* Similar Tools Section *@
+        <MudDivider Class="my-4" />
+        <MudText Typo="Typo.h6" Class="mb-2">
+            <MudIcon Icon="@Icons.Material.Filled.Compare" Class="mr-1" Style="vertical-align: middle;" />
+            Similar Tools in Database
+        </MudText>
+
+        @if (isLoadingSimilar)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (similarTools.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true">
+                No similar tools found in the database. Try entering Finish OD and Finish Length to find matches.
+            </MudAlert>
+        }
+        else
+        {
+            <MudSimpleTable Dense="true" Hover="true" Bordered="true" Style="font-size: 0.85rem;">
+                <thead>
+                    <tr>
+                        <th style="width: 40px">PDF</th>
+                        <th>Tool Code</th>
+                        <th>Die Type</th>
+                        <th>Material</th>
+                        <th>Finish OD</th>
+                        <th>Finish Len</th>
+                        <th>Steam Grv</th>
+                        <th>Extra Features</th>
+                        <th style="width: 50px">Qty</th>
+                        <th style="width: 80px">Price</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var tool in similarTools)
+                    {
+                        <tr>
+                            <td>
+                                @if (tool.HasPdf)
+                                {
+                                    <MudIconButton Icon="@Icons.Material.Filled.PictureAsPdf"
+                                                   Size="Size.Small" Color="Color.Error"
+                                                   OnClick="@(() => OpenToolPdf(tool.ToolId))" />
+                                }
+                            </td>
+                            <td><strong>@tool.ToolCode</strong></td>
+                            <td>@(tool.DieType ?? "—")</td>
+                            <td>@(tool.Material ?? "—")</td>
+                            <td>@(tool.FinishOdMm.HasValue ? tool.FinishOdMm.Value.ToString("F2") : "—")</td>
+                            <td>@(tool.FinishLengthMm.HasValue ? tool.FinishLengthMm.Value.ToString("F2") : "—")</td>
+                            <td>@(tool.SteamGrooveCount.HasValue ? $"{tool.SteamGrooveCount} SG" : "—")</td>
+                            <td>@(tool.AdditionalFeatures ?? "—")</td>
+                            <td>
+                                @if (tool.MatchingQuantity.HasValue)
+                                {
+                                    <span>@tool.MatchingQuantity</span>
+                                }
+                                else
+                                {
+                                    <span style="color: var(--mud-palette-text-secondary);">—</span>
+                                }
+                            </td>
+                            <td>
+                                @if (tool.MatchingPrice.HasValue)
+                                {
+                                    <strong style="color: var(--mud-palette-success);">$@tool.MatchingPrice.Value.ToString("F2")</strong>
+                                }
+                                else
+                                {
+                                    <span style="color: var(--mud-palette-text-secondary);">—</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Save">Save Changes</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    // Official die types (same as ToolDialog)
+    private static readonly string[] DieTypes =
+    {
+        "Bell Die", "Bottle Die", "Comp Ring Assy", "Die Spacer", "Drive Plug",
+        "Housing", "Inner Liner", "Inner Punch", "Insert", "Insert Sleeve",
+        "KO Pin", "Punch", "Pusher", "Stem Die", "Stripper Pin"
+    };
+
+    [CascadingParameter]
+    IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter]
+    public QuotePartExtraction Part { get; set; } = null!;
+
+    [Parameter]
+    public string TempFolder { get; set; } = "";
+
+    [Parameter]
+    public decimal StockCostPerLb { get; set; } = 3.85m;
+
+    [Parameter]
+    public decimal HeatTreatCostPerLb { get; set; } = 1.50m;
+
+    [Parameter]
+    public EventCallback<string> OnOpenFile { get; set; }
+
+    private List<SimilarToolInfo> similarTools = new();
+    private bool isLoadingSimilar = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadSimilarTools();
+    }
+
+    private async Task LoadSimilarTools()
+    {
+        isLoadingSimilar = true;
+        StateHasChanged();
+
+        try
+        {
+            similarTools = await FindSimilarTools();
+        }
+        finally
+        {
+            isLoadingSimilar = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task<List<SimilarToolInfo>> FindSimilarTools()
+    {
+        var results = new List<SimilarToolInfo>();
+
+        // Get tools with similar characteristics
+        var query = DbContext.Tools
+            .Include(t => t.PriceBreaks)
+            .Include(t => t.Documents)
+            .Where(t => t.IsActive)
+            .AsQueryable();
+
+        // Filter by die type if available
+        if (!string.IsNullOrEmpty(Part.InferredDieType))
+        {
+            query = query.Where(t => t.DieType == Part.InferredDieType);
+        }
+
+        var tools = await query.ToListAsync();
+
+        foreach (var tool in tools)
+        {
+            // Skip the same tool if it exists
+            if (Part.ExistsInDatabase && Part.ExistingToolId == tool.Id)
+                continue;
+
+            // Calculate similarity score
+            var score = CalculateSimilarityScore(tool);
+            if (score > 0)
+            {
+                // Find the price break closest to the requested quantity
+                decimal? matchingPrice = null;
+                int? matchingQuantity = null;
+                if (tool.PriceBreaks.Any())
+                {
+                    // Find closest quantity price break
+                    var closest = tool.PriceBreaks
+                        .OrderBy(pb => Math.Abs(pb.Quantity - Part.Quantity))
+                        .FirstOrDefault();
+                    if (closest != null)
+                    {
+                        matchingPrice = closest.Price;
+                        matchingQuantity = closest.Quantity;
+                    }
+                }
+
+                results.Add(new SimilarToolInfo
+                {
+                    ToolId = tool.Id,
+                    ToolCode = tool.ToolCode,
+                    DieType = tool.DieType,
+                    Material = tool.MaterialType,
+                    FinishOdMm = tool.FinishOdMm,
+                    FinishLengthMm = tool.FinishLengthMm,
+                    SteamGrooveCount = tool.SteamGrooveCount,
+                    AdditionalFeatures = tool.AdditionalFeatures,
+                    HasPdf = tool.Documents.Any(d => d.FileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)),
+                    MatchingQuantity = matchingQuantity,
+                    MatchingPrice = matchingPrice,
+                    SimilarityScore = score
+                });
+            }
+        }
+
+        // Return top 10 most similar
+        return results.OrderByDescending(r => r.SimilarityScore).Take(10).ToList();
+    }
+
+    private double CalculateSimilarityScore(Tool tool)
+    {
+        double score = 0;
+
+        // OD similarity (within 20mm = good match)
+        if (Part.FinishOdMm.HasValue && tool.FinishOdMm.HasValue)
+        {
+            var odDiff = Math.Abs(Part.FinishOdMm.Value - tool.FinishOdMm.Value);
+            if (odDiff <= 5) score += 40;
+            else if (odDiff <= 10) score += 30;
+            else if (odDiff <= 20) score += 20;
+            else if (odDiff <= 30) score += 10;
+        }
+
+        // Length similarity (within 20mm = good match)
+        if (Part.FinishLengthMm.HasValue && tool.FinishLengthMm.HasValue)
+        {
+            var lenDiff = Math.Abs(Part.FinishLengthMm.Value - tool.FinishLengthMm.Value);
+            if (lenDiff <= 5) score += 40;
+            else if (lenDiff <= 10) score += 30;
+            else if (lenDiff <= 20) score += 20;
+            else if (lenDiff <= 30) score += 10;
+        }
+
+        // Steam groove match
+        if (Part.SteamGrooveCount == tool.SteamGrooveCount)
+        {
+            score += 15;
+        }
+
+        // Extra features match (partial match counts)
+        if (!string.IsNullOrEmpty(Part.AdditionalFeatures) && !string.IsNullOrEmpty(tool.AdditionalFeatures))
+        {
+            var partFeatures = Part.AdditionalFeatures.ToUpperInvariant().Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            var toolFeatures = tool.AdditionalFeatures.ToUpperInvariant().Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            var matchCount = partFeatures.Intersect(toolFeatures).Count();
+            score += matchCount * 5;
+        }
+
+        // Bonus if tool has price breaks
+        if (tool.PriceBreaks.Any())
+        {
+            score += 5;
+        }
+
+        return score;
+    }
+
+    private void OnOdChanged(decimal? value)
+    {
+        Part.FinishOdMm = value;
+        RecalculateMaterialCost();
+        _ = LoadSimilarTools(); // Reload similar tools when OD changes
+    }
+
+    private void OnLengthChanged(decimal? value)
+    {
+        Part.FinishLengthMm = value;
+        RecalculateMaterialCost();
+        _ = LoadSimilarTools(); // Reload similar tools when length changes
+    }
+
+    private void OnQuantityChanged(int value)
+    {
+        Part.Quantity = value;
+        _ = LoadSimilarTools(); // Reload similar tools to update matching price breaks
+    }
+
+    private void RecalculateMaterialCost()
+    {
+        Part.TotalMaterialCost = QuoteZipService.CalculateMaterialCost(
+            Part.FinishOdMm,
+            Part.FinishLengthMm,
+            Part.InferredDieType,
+            StockCostPerLb,
+            HeatTreatCostPerLb);
+        StateHasChanged();
+    }
+
+    private async Task OpenFile(string? fileName)
+    {
+        if (!string.IsNullOrEmpty(fileName) && OnOpenFile.HasDelegate)
+        {
+            await OnOpenFile.InvokeAsync(fileName);
+        }
+    }
+
+    private void OpenToolPdf(int toolId)
+    {
+        try
+        {
+            var tool = DbContext.Tools
+                .Include(t => t.Documents)
+                .FirstOrDefault(t => t.Id == toolId);
+
+            if (tool == null) return;
+
+            var pdfDoc = tool.Documents.FirstOrDefault(d =>
+                d.FileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase));
+
+            if (pdfDoc == null)
+            {
+                Snackbar.Add("No PDF found for this tool.", Severity.Warning);
+                return;
+            }
+
+            // Build the full path
+            var basePath = Configuration["DocumentsBasePath"] ?? "ToolDocuments";
+            if (!Path.IsPathRooted(basePath))
+            {
+                var kanbanRoot = Directory.GetParent(Env.ContentRootPath)?.FullName ?? Env.ContentRootPath;
+                basePath = Path.Combine(kanbanRoot, basePath);
+            }
+
+            var fullPath = Path.Combine(basePath, pdfDoc.FilePath);
+
+            if (File.Exists(fullPath))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = fullPath,
+                    UseShellExecute = true
+                });
+            }
+            else
+            {
+                Snackbar.Add($"File not found: {pdfDoc.FilePath}", Severity.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Could not open PDF: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private void Save()
+    {
+        MudDialog.Close(DialogResult.Ok(Part));
+    }
+
+    private void Cancel()
+    {
+        MudDialog.Cancel();
+    }
+
+    private class SimilarToolInfo
+    {
+        public int ToolId { get; set; }
+        public string ToolCode { get; set; } = "";
+        public string? DieType { get; set; }
+        public string? Material { get; set; }
+        public decimal? FinishOdMm { get; set; }
+        public decimal? FinishLengthMm { get; set; }
+        public int? SteamGrooveCount { get; set; }
+        public string? AdditionalFeatures { get; set; }
+        public bool HasPdf { get; set; }
+        public int? MatchingQuantity { get; set; }
+        public decimal? MatchingPrice { get; set; }
+        public double SimilarityScore { get; set; }
+    }
+}

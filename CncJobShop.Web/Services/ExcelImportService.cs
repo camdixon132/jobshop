@@ -8,13 +8,15 @@ namespace CncJobShop.Web.Services
     public class ExcelImportService
     {
         private readonly ApplicationDbContext _db;
+        private readonly string? _documentsBasePath;
         private readonly List<string> _log = new();
 
         public IReadOnlyList<string> Log => _log;
 
-        public ExcelImportService(ApplicationDbContext db)
+        public ExcelImportService(ApplicationDbContext db, string? documentsBasePath = null)
         {
             _db = db;
+            _documentsBasePath = documentsBasePath;
         }
 
         public async Task<bool> ImportFromExcel(string filePath)
@@ -627,21 +629,27 @@ namespace CncJobShop.Web.Services
                 using var workbook = new XLWorkbook(filePath);
                 var ws = workbook.Worksheets.First(); // "Quote" sheet
 
-                // Clear existing price breaks and documents (they'll be re-imported)
-                _log.Add("Clearing existing tool spec import data...");
-                _db.ToolDocuments.RemoveRange(_db.ToolDocuments);
-                _db.ToolPriceBreaks.RemoveRange(_db.ToolPriceBreaks);
-                await _db.SaveChangesAsync();
-
                 // Load existing tools for matching by ToolCode
                 var existingTools = await _db.Tools.ToListAsync();
                 var toolLookup = existingTools.ToDictionary(
                     t => t.ToolCode.Trim().ToLowerInvariant(),
                     t => t);
 
+                // Build sorted list for prefix matching (longest code first)
+                var toolsByCodeDesc = existingTools
+                    .OrderByDescending(t => t.ToolCode.Trim().Length)
+                    .ToList();
+
+                // Pre-load all existing price breaks for per-tool clearing
+                var allExistingBreaks = await _db.ToolPriceBreaks.ToListAsync();
+                var breaksByToolId = allExistingBreaks.GroupBy(pb => pb.ToolId)
+                    .ToDictionary(g => g.Key, g => g.ToList());
+
                 int updatedCount = 0;
                 int createdCount = 0;
+                int prefixMatchCount = 0;
                 int priceCount = 0;
+                var processedToolIds = new HashSet<int>();
 
                 // Row 1 = Heat Treat Price, Row 2 = H13 Price, Row 3 = Headers, Data starts at Row 4
                 var rows = ws.RowsUsed().Skip(3); // Skip config rows + header
@@ -677,33 +685,46 @@ namespace CncJobShop.Web.Services
                     // Type (col 23)
                     var type = row.Cell(23).GetString().Trim();
 
-                    // Try to find existing tool by ToolCode match
+                    // Try to find existing tool: exact match first, then prefix match
                     var key = partNumber.ToLowerInvariant();
                     Tool tool;
 
                     if (toolLookup.TryGetValue(key, out var existing))
                     {
-                        // Update existing tool with spec data
+                        // Exact match
                         tool = existing;
                         updatedCount++;
                     }
                     else
                     {
-                        // Create new non-Kanban tool
-                        tool = new Tool
+                        // Prefix match: find an existing tool whose code is a prefix of this part number
+                        var prefixMatch = toolsByCodeDesc.FirstOrDefault(t =>
+                            key.StartsWith(t.ToolCode.Trim().ToLowerInvariant()));
+
+                        if (prefixMatch != null)
                         {
-                            ToolCode = partNumber,
-                            IsActive = true,
-                            IsKanban = false,
-                            MinStockPolicy = "0",
-                            MaxStock = 0
-                        };
-                        _db.Tools.Add(tool);
-                        toolLookup[key] = tool;
-                        createdCount++;
+                            tool = prefixMatch;
+                            updatedCount++;
+                            prefixMatchCount++;
+                        }
+                        else
+                        {
+                            // No match — create new non-Kanban tool
+                            tool = new Tool
+                            {
+                                ToolCode = partNumber,
+                                IsActive = true,
+                                IsKanban = false,
+                                MinStockPolicy = "0",
+                                MaxStock = 0
+                            };
+                            _db.Tools.Add(tool);
+                            toolLookup[key] = tool;
+                            createdCount++;
+                        }
                     }
 
-                    // Apply spec fields
+                    // Apply spec fields (never change ToolCode on existing tools)
                     tool.Revision = string.IsNullOrEmpty(revision) ? null : revision;
                     tool.DieType = string.IsNullOrEmpty(dieType) ? null : dieType;
                     tool.FinishOdMm = finishOdMm;
@@ -717,6 +738,17 @@ namespace CncJobShop.Web.Services
                     tool.PoReceived = poReceived;
                     tool.Type = string.IsNullOrEmpty(type) ? null : type;
                     tool.MaterialType = "H13";
+
+                    // Clear existing price breaks for THIS tool only (once per tool)
+                    if (tool.Id > 0 && processedToolIds.Add(tool.Id))
+                    {
+                        if (breaksByToolId.TryGetValue(tool.Id, out var existingBreaks))
+                        {
+                            _db.ToolPriceBreaks.RemoveRange(existingBreaks);
+                        }
+                        // Also clear any in-memory price breaks from a previous row matching this same tool
+                        tool.PriceBreaks.Clear();
+                    }
 
                     // Import price breaks (cols 8, 9, 10)
                     decimal? price1 = ParseDecimal(row.Cell(8));
@@ -741,7 +773,7 @@ namespace CncJobShop.Web.Services
                 }
 
                 await _db.SaveChangesAsync();
-                _log.Add($"Updated {updatedCount} existing tools, created {createdCount} new tools, with {priceCount} price breaks.");
+                _log.Add($"Updated {updatedCount} existing tools ({prefixMatchCount} by prefix match), created {createdCount} new tools, with {priceCount} price breaks.");
 
                 // Auto-link prints from the Prints folder
                 var printsFolder = Path.Combine(Path.GetDirectoryName(filePath) ?? "", "Prints");
@@ -841,43 +873,175 @@ namespace CncJobShop.Web.Services
                 return;
             }
 
-            // Build a lookup of tool codes to Tool IDs
+            // Resolve the documents base path for copying files
+            var basePath = _documentsBasePath ?? "ToolDocuments";
+
+            // Build a lookup of tool codes to Tool IDs and ToolCodes
             var tools = await _db.Tools
                 .Select(t => new { t.Id, t.ToolCode })
                 .ToListAsync();
             var toolLookup = tools.ToDictionary(
                 t => t.ToolCode.Trim().ToLowerInvariant(),
-                t => t.Id);
+                t => t);
+
+            // Sorted by code length descending for prefix matching (longest match wins)
+            var toolsSorted = tools.OrderByDescending(t => t.ToolCode.Trim().Length).ToList();
+
+            // Load existing documents to avoid duplicates
+            var existingDocs = await _db.ToolDocuments
+                .Select(d => new { d.ToolId, d.FileName })
+                .ToListAsync();
+            var existingDocSet = new HashSet<string>(
+                existingDocs.Select(d => $"{d.ToolId}|{d.FileName}"),
+                StringComparer.OrdinalIgnoreCase);
 
             int linked = 0;
             int notMatched = 0;
 
             foreach (var pdfPath in pdfFiles)
             {
-                var fileName = Path.GetFileNameWithoutExtension(pdfPath).ToLowerInvariant();
+                var fileNameNoExt = Path.GetFileNameWithoutExtension(pdfPath).ToLowerInvariant();
+                var actualFileName = Path.GetFileName(pdfPath);
 
-                if (toolLookup.TryGetValue(fileName, out int toolId))
-                {
-                    var doc = new ToolDocument
-                    {
-                        ToolId = toolId,
-                        FileName = Path.GetFileName(pdfPath),
-                        FilePath = pdfPath,
-                        DocumentType = "Blueprint",
-                        Description = "Auto-linked from Prints folder",
-                        UploadDate = DateTime.UtcNow
-                    };
-                    _db.ToolDocuments.Add(doc);
-                    linked++;
-                }
-                else
+                // Try exact match first, then prefix match
+                var matchedTool = toolLookup.TryGetValue(fileNameNoExt, out var exactMatch)
+                    ? exactMatch
+                    : toolsSorted.FirstOrDefault(t =>
+                        fileNameNoExt.StartsWith(t.ToolCode.Trim().ToLowerInvariant()));
+
+                if (matchedTool == null)
                 {
                     notMatched++;
+                    continue;
                 }
+
+                // Skip if already linked
+                var docKey = $"{matchedTool.Id}|{actualFileName}";
+                if (existingDocSet.Contains(docKey))
+                    continue;
+
+                // Copy the file into ToolDocuments/{ToolCode}/
+                var destFolder = Path.Combine(basePath, matchedTool.ToolCode);
+                Directory.CreateDirectory(destFolder);
+                var destPath = Path.Combine(destFolder, actualFileName);
+
+                // Only copy if source and dest are different
+                if (!string.Equals(Path.GetFullPath(pdfPath), Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Copy(pdfPath, destPath, overwrite: true);
+                }
+
+                // Store relative path: {ToolCode}/{FileName}
+                var doc = new ToolDocument
+                {
+                    ToolId = matchedTool.Id,
+                    FileName = actualFileName,
+                    FilePath = Path.Combine(matchedTool.ToolCode, actualFileName),
+                    DocumentType = "Blueprint",
+                    Description = "Auto-linked from Prints folder",
+                    UploadDate = DateTime.UtcNow
+                };
+                _db.ToolDocuments.Add(doc);
+                existingDocSet.Add(docKey);
+                linked++;
             }
 
             await _db.SaveChangesAsync();
             _log.Add($"Linked {linked} blueprint PDFs to tools ({notMatched} PDFs did not match any tool code).");
+        }
+
+        public async Task<bool> UpdateKanbanFromExcel(string filePath)
+        {
+            try
+            {
+                using var workbook = new XLWorkbook(filePath);
+                var ws = workbook.Worksheets.First();
+
+                // Load all existing tools
+                var existingTools = await _db.Tools.ToListAsync();
+                var toolLookup = existingTools.ToDictionary(
+                    t => t.ToolCode.Trim().ToLowerInvariant(),
+                    t => t);
+
+                // Track which tool IDs appear in the kanban list
+                var kanbanToolIds = new HashSet<int>();
+
+                int updatedCount = 0;
+                int createdCount = 0;
+
+                foreach (var row in ws.RowsUsed().Skip(1)) // Skip header
+                {
+                    var toolCode = row.Cell(1).GetString().Trim();
+                    if (string.IsNullOrEmpty(toolCode)) continue;
+
+                    var description = row.Cell(2).GetString().Trim();
+                    var kanbanClass = row.Cell(3).GetString().Trim();
+                    var jobNumber = row.Cell(4).GetString().Trim();
+                    var qbJob = row.Cell(5).GetString().Trim();
+                    var minPolicy = row.Cell(6).GetString().Trim();
+                    var maxStr = row.Cell(7).GetString().Trim();
+
+                    int maxStock = 0;
+                    int.TryParse(maxStr, out maxStock);
+
+                    // Use JobNumber from column 4, fallback to QB Job
+                    if (string.IsNullOrEmpty(jobNumber))
+                        jobNumber = qbJob;
+
+                    var key = toolCode.ToLowerInvariant();
+                    Tool tool;
+
+                    if (toolLookup.TryGetValue(key, out var existing))
+                    {
+                        tool = existing;
+                        updatedCount++;
+                    }
+                    else
+                    {
+                        // Create new kanban tool
+                        tool = new Tool
+                        {
+                            ToolCode = toolCode,
+                            IsActive = true,
+                            MaterialType = "H13"
+                        };
+                        _db.Tools.Add(tool);
+                        toolLookup[key] = tool;
+                        createdCount++;
+                    }
+
+                    // Update kanban fields
+                    tool.IsKanban = true;
+                    tool.Description = description;
+                    tool.KanbanCardClass = string.IsNullOrEmpty(kanbanClass) ? null : kanbanClass;
+                    tool.JobNumber = string.IsNullOrEmpty(jobNumber) ? null : jobNumber;
+                    tool.QbJobNumber = string.IsNullOrEmpty(qbJob) ? null : qbJob;
+                    tool.MinStockPolicy = string.IsNullOrEmpty(minPolicy) ? "0" : minPolicy;
+                    tool.MaxStock = maxStock;
+
+                    kanbanToolIds.Add(tool.Id);
+                }
+
+                // Un-flag tools that were previously kanban but are no longer in the list
+                int removedCount = 0;
+                foreach (var t in existingTools.Where(t => t.IsKanban && t.Id > 0 && !kanbanToolIds.Contains(t.Id)))
+                {
+                    t.IsKanban = false;
+                    removedCount++;
+                    _log.Add($"Tool '{t.ToolCode}' removed from kanban list.");
+                }
+
+                await _db.SaveChangesAsync();
+                _log.Add($"Kanban update: {updatedCount} updated, {createdCount} created, {removedCount} removed from kanban.");
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _log.Add($"KANBAN UPDATE FAILED: {ex.Message}");
+                _log.Add(ex.StackTrace ?? "");
+                return false;
+            }
         }
 
         // Helper: map Excel WO status to domain status

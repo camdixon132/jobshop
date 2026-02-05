@@ -1,0 +1,82 @@
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+
+<MudDialog>
+    <DialogContent>
+        <MudGrid Spacing="3">
+            <MudItem xs="12">
+                <MudSelect T="string" @bind-Value="Quote.Status" Label="Status"
+                           Variant="Variant.Outlined">
+                    <MudSelectItem Value="@("DRAFT")">Draft</MudSelectItem>
+                    <MudSelectItem Value="@("SENT")">Sent</MudSelectItem>
+                    <MudSelectItem Value="@("ACCEPTED")">Accepted</MudSelectItem>
+                    <MudSelectItem Value="@("REJECTED")">Rejected</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12">
+                <MudCheckBox T="bool" @bind-Value="Quote.PoReceived" Label="PO Received" Color="Color.Success" />
+            </MudItem>
+            @if (Quote.PoReceived)
+            {
+                <MudItem xs="6">
+                    <MudTextField T="string" @bind-Value="Quote.PoNumber" Label="PO Number"
+                                  Variant="Variant.Outlined" />
+                </MudItem>
+                <MudItem xs="6">
+                    <MudDatePicker @bind-Date="poReceivedDate" Label="PO Received Date"
+                                   Variant="Variant.Outlined" DateFormat="MM/dd/yyyy" />
+                </MudItem>
+            }
+            <MudItem xs="12">
+                <MudTextField T="string" @bind-Value="Quote.Notes" Label="Notes"
+                              Variant="Variant.Outlined" Lines="3" />
+            </MudItem>
+        </MudGrid>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Save">Save</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter]
+    public Quote Quote { get; set; } = null!;
+
+    private DateTime? poReceivedDate;
+
+    protected override void OnInitialized()
+    {
+        poReceivedDate = Quote.PoReceivedDate?.ToLocalTime();
+    }
+
+    private async Task Save()
+    {
+        Quote.PoReceivedDate = poReceivedDate.HasValue
+            ? DateTime.SpecifyKind(poReceivedDate.Value, DateTimeKind.Utc)
+            : null;
+        Quote.LastModifiedDate = DateTime.UtcNow;
+
+        // If PO received, also update tool records
+        if (Quote.PoReceived)
+        {
+            foreach (var lineItem in Quote.LineItems)
+            {
+                lineItem.Tool.PoReceived = true;
+            }
+        }
+
+        await DbContext.SaveChangesAsync();
+        MudDialog.Close(DialogResult.Ok(true));
+    }
+
+    private void Cancel()
+    {
+        MudDialog.Cancel();
+    }
+}

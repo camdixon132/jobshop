@@ -1,0 +1,541 @@
+@page "/settings/pdf-template/{Id:int}"
+@page "/settings/pdf-template/new/{TemplateType}"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@using CncJobShop.Web.Services
+@inject ApplicationDbContext DbContext
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+@inject IWebHostEnvironment Env
+@inject IConfiguration Configuration
+@rendermode InteractiveServer
+
+<MudContainer MaxWidth="MaxWidth.False" Class="pa-0" Style="height: calc(100vh - 64px);">
+    <MudGrid Style="height: 100%;" Spacing="0">
+        @* Left panel - Editor *@
+        <MudItem xs="12" md="5" Style="height: 100%; overflow-y: auto; border-right: 1px solid #e0e0e0;">
+            <MudPaper Elevation="0" Class="pa-4">
+                <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                        <MudIconButton Icon="@Icons.Material.Filled.ArrowBack"
+                                       OnClick="GoBack"
+                                       Title="Back to Settings" />
+                        <MudText Typo="Typo.h5">@(isNew ? "New Template" : template.Name)</MudText>
+                    </MudStack>
+                    <MudStack Row="true" Spacing="2">
+                        <MudButton Variant="Variant.Outlined"
+                                   Color="Color.Secondary"
+                                   OnClick="RefreshPreview"
+                                   StartIcon="@Icons.Material.Filled.Refresh">
+                            Refresh Preview
+                        </MudButton>
+                        <MudButton Variant="Variant.Filled"
+                                   Color="Color.Primary"
+                                   OnClick="Save"
+                                   StartIcon="@Icons.Material.Filled.Save">
+                            Save
+                        </MudButton>
+                    </MudStack>
+                </MudStack>
+
+                @if (loading)
+                {
+                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                }
+                else
+                {
+                    <MudTabs Elevation="0" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pa-4">
+                        @* General Tab *@
+                        <MudTabPanel Text="General" Icon="@Icons.Material.Filled.Settings">
+                            <MudGrid>
+                                <MudItem xs="12">
+                                    <MudTextField @bind-Value="template.Name"
+                                                  Label="Template Name"
+                                                  Required="true"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true"
+                                                  OnBlur="RefreshPreview" />
+                                </MudItem>
+                                <MudItem xs="12">
+                                    <MudSelect T="string" @bind-Value="template.TemplateType"
+                                               Label="Document Type"
+                                               Disabled="@(!isNew)"
+                                               Variant="Variant.Outlined">
+                                        <MudSelectItem Value="@("Quote")">Quote</MudSelectItem>
+                                        <MudSelectItem Value="@("PurchaseOrder")">Purchase Order</MudSelectItem>
+                                        <MudSelectItem Value="@("SbsmOrder")">SBSM Order</MudSelectItem>
+                                    </MudSelect>
+                                </MudItem>
+                            </MudGrid>
+                        </MudTabPanel>
+
+                        @* Page Layout Tab *@
+                        <MudTabPanel Text="Page" Icon="@Icons.Material.Filled.SpaceDashboard">
+                            <MudText Typo="Typo.subtitle2" Class="mb-3">Margins (inches)</MudText>
+                            <MudGrid>
+                                <MudItem xs="6">
+                                    <MudNumericField @bind-Value="template.MarginTop"
+                                                     Label="Top" Format="F2" Step="0.1f"
+                                                     Min="0f" Max="2f"
+                                                     Variant="Variant.Outlined"
+                                                     Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="6">
+                                    <MudNumericField @bind-Value="template.MarginBottom"
+                                                     Label="Bottom" Format="F2" Step="0.1f"
+                                                     Min="0f" Max="2f"
+                                                     Variant="Variant.Outlined"
+                                                     Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="6">
+                                    <MudNumericField @bind-Value="template.MarginLeft"
+                                                     Label="Left" Format="F2" Step="0.1f"
+                                                     Min="0f" Max="2f"
+                                                     Variant="Variant.Outlined"
+                                                     Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="6">
+                                    <MudNumericField @bind-Value="template.MarginRight"
+                                                     Label="Right" Format="F2" Step="0.1f"
+                                                     Min="0f" Max="2f"
+                                                     Variant="Variant.Outlined"
+                                                     Immediate="true" />
+                                </MudItem>
+                            </MudGrid>
+                        </MudTabPanel>
+
+                        @* Header Tab *@
+                        <MudTabPanel Text="Header" Icon="@Icons.Material.Filled.VerticalAlignTop">
+                            <MudGrid>
+                                <MudItem xs="12">
+                                    <MudTextField @bind-Value="template.CompanyName"
+                                                  Label="Company Name"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="8">
+                                    <MudTextField @bind-Value="template.CompanyNameFontFamily"
+                                                  Label="Font Family"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="4">
+                                    <MudNumericField @bind-Value="template.CompanyNameFontSize"
+                                                     Label="Size"
+                                                     Min="8" Max="72"
+                                                     Variant="Variant.Outlined"
+                                                     Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="12">
+                                    <MudTextField @bind-Value="template.Tagline"
+                                                  Label="Tagline"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="12">
+                                    <MudTextField @bind-Value="template.Subtitle"
+                                                  Label="Subtitle"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="8">
+                                    <MudColorPicker @bind-Text="template.HeaderLineColor"
+                                                    Label="Line Color"
+                                                    ColorPickerMode="ColorPickerMode.HEX"
+                                                    Variant="Variant.Outlined" />
+                                </MudItem>
+                                <MudItem xs="4">
+                                    <MudNumericField @bind-Value="template.HeaderLineThickness"
+                                                     Label="Thickness"
+                                                     Min="0.5f" Max="10f" Step="0.5f"
+                                                     Variant="Variant.Outlined"
+                                                     Immediate="true" />
+                                </MudItem>
+                            </MudGrid>
+                        </MudTabPanel>
+
+                        @* Typography Tab *@
+                        <MudTabPanel Text="Fonts" Icon="@Icons.Material.Filled.TextFields">
+                            <MudText Typo="Typo.subtitle2" Class="mb-3">Title Font</MudText>
+                            <MudGrid>
+                                <MudItem xs="8">
+                                    <MudTextField @bind-Value="template.TitleFontFamily"
+                                                  Label="Font Family"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="4">
+                                    <MudNumericField @bind-Value="template.TitleFontSize"
+                                                     Label="Size"
+                                                     Min="8" Max="72"
+                                                     Variant="Variant.Outlined"
+                                                     Immediate="true" />
+                                </MudItem>
+                            </MudGrid>
+
+                            <MudText Typo="Typo.subtitle2" Class="mt-4 mb-3">Body Font</MudText>
+                            <MudGrid>
+                                <MudItem xs="8">
+                                    <MudTextField @bind-Value="template.BodyFontFamily"
+                                                  Label="Font Family"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="4">
+                                    <MudNumericField @bind-Value="template.BodyFontSize"
+                                                     Label="Size"
+                                                     Min="6" Max="24"
+                                                     Variant="Variant.Outlined"
+                                                     Immediate="true" />
+                                </MudItem>
+                            </MudGrid>
+
+                            <MudText Typo="Typo.subtitle2" Class="mt-4 mb-3">Table Header</MudText>
+                            <MudGrid>
+                                <MudItem xs="12">
+                                    <MudColorPicker @bind-Text="template.TableHeaderBackground"
+                                                    Label="Background Color"
+                                                    ColorPickerMode="ColorPickerMode.HEX"
+                                                    Variant="Variant.Outlined" />
+                                </MudItem>
+                            </MudGrid>
+                        </MudTabPanel>
+
+                        @* Footer Tab *@
+                        <MudTabPanel Text="Footer" Icon="@Icons.Material.Filled.VerticalAlignBottom">
+                            <MudGrid>
+                                <MudItem xs="12">
+                                    <MudTextField @bind-Value="template.FooterAddressLine1"
+                                                  Label="Address Line 1"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="12">
+                                    <MudTextField @bind-Value="template.FooterAddressLine2"
+                                                  Label="Address Line 2"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="6">
+                                    <MudTextField @bind-Value="template.FooterPhone"
+                                                  Label="Phone"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="6">
+                                    <MudTextField @bind-Value="template.FooterFax"
+                                                  Label="Fax"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="6">
+                                    <MudTextField @bind-Value="template.FooterWebsite"
+                                                  Label="Website"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="6">
+                                    <MudTextField @bind-Value="template.FooterEmail"
+                                                  Label="Email"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="8">
+                                    <MudColorPicker @bind-Text="template.FooterLineColor"
+                                                    Label="Line Color"
+                                                    ColorPickerMode="ColorPickerMode.HEX"
+                                                    Variant="Variant.Outlined" />
+                                </MudItem>
+                                <MudItem xs="4">
+                                    <MudNumericField @bind-Value="template.FooterLineThickness"
+                                                     Label="Thickness"
+                                                     Min="0.5f" Max="10f" Step="0.5f"
+                                                     Variant="Variant.Outlined"
+                                                     Immediate="true" />
+                                </MudItem>
+                            </MudGrid>
+                        </MudTabPanel>
+
+                        @* Content Tab *@
+                        <MudTabPanel Text="Content" Icon="@Icons.Material.Filled.TextSnippet">
+                            <MudGrid>
+                                <MudItem xs="12">
+                                    <MudTextField @bind-Value="template.ExwLocation"
+                                                  Label="EXW Location"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="12">
+                                    <MudTextField @bind-Value="template.DefaultPaymentTerms"
+                                                  Label="Default Payment Terms"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="12">
+                                    <MudTextField @bind-Value="template.CreditCardNote"
+                                                  Label="Credit Card Note"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                                <MudItem xs="12">
+                                    <MudTextField @bind-Value="template.StpFileNote"
+                                                  Label="STP File Note"
+                                                  Variant="Variant.Outlined"
+                                                  Immediate="true" />
+                                </MudItem>
+                            </MudGrid>
+                        </MudTabPanel>
+                    </MudTabs>
+                }
+            </MudPaper>
+        </MudItem>
+
+        @* Right panel - PDF Preview *@
+        <MudItem xs="12" md="7" Style="height: 100%; background: #525659;">
+            <div style="height: 100%; display: flex; flex-direction: column;">
+                <MudPaper Elevation="0" Class="pa-2" Style="background: #525659;">
+                    <MudStack Row="true" Justify="Justify.Center" AlignItems="AlignItems.Center">
+                        <MudText Typo="Typo.body2" Style="color: white;">Preview</MudText>
+                        @if (generatingPreview)
+                        {
+                            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+                        }
+                    </MudStack>
+                </MudPaper>
+                @if (!string.IsNullOrEmpty(pdfDataUrl))
+                {
+                    <iframe src="@pdfDataUrl"
+                            style="flex: 1; width: 100%; border: none;"
+                            title="PDF Preview"></iframe>
+                }
+                else
+                {
+                    <div style="flex: 1; display: flex; align-items: center; justify-content: center;">
+                        <MudText Typo="Typo.body1" Style="color: #aaa;">
+                            @(generatingPreview ? "Generating preview..." : "Click 'Refresh Preview' to see changes")
+                        </MudText>
+                    </div>
+                }
+            </div>
+        </MudItem>
+    </MudGrid>
+</MudContainer>
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    [Parameter]
+    public string? TemplateType { get; set; }
+
+    private PdfTemplate template = new();
+    private bool loading = true;
+    private bool isNew = false;
+    private string? pdfDataUrl;
+    private bool generatingPreview = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Id > 0)
+        {
+            var existing = await DbContext.PdfTemplates.FindAsync(Id);
+            if (existing != null)
+            {
+                template = existing;
+            }
+            else
+            {
+                Snackbar.Add("Template not found", Severity.Error);
+                Navigation.NavigateTo("/settings");
+                return;
+            }
+        }
+        else
+        {
+            isNew = true;
+            template = new PdfTemplate
+            {
+                TemplateType = TemplateType ?? "Quote"
+            };
+        }
+
+        loading = false;
+        await RefreshPreview();
+    }
+
+    private void GoBack()
+    {
+        Navigation.NavigateTo("/settings");
+    }
+
+    private async Task Save()
+    {
+        try
+        {
+            if (isNew)
+            {
+                DbContext.PdfTemplates.Add(template);
+            }
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"Template '{template.Name}' saved!", Severity.Success);
+
+            if (isNew)
+            {
+                // Navigate to the edit URL so refresh works properly
+                Navigation.NavigateTo($"/settings/pdf-template/{template.Id}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error saving template: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task RefreshPreview()
+    {
+        if (string.IsNullOrEmpty(template.TemplateType))
+            return;
+
+        generatingPreview = true;
+        StateHasChanged();
+
+        try
+        {
+            byte[]? pdfBytes = null;
+            var logoPath = GetLogoPath();
+
+            // Generate sample PDF based on template type
+            switch (template.TemplateType)
+            {
+                case "Quote":
+                    pdfBytes = GenerateSampleQuotePdf(logoPath);
+                    break;
+                case "PurchaseOrder":
+                    pdfBytes = GenerateSamplePurchaseOrderPdf(logoPath);
+                    break;
+                case "SbsmOrder":
+                    pdfBytes = GenerateSampleSbsmOrderPdf();
+                    break;
+            }
+
+            if (pdfBytes != null)
+            {
+                var base64 = Convert.ToBase64String(pdfBytes);
+                pdfDataUrl = $"data:application/pdf;base64,{base64}";
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error generating preview: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            generatingPreview = false;
+            StateHasChanged();
+        }
+
+        await Task.CompletedTask;
+    }
+
+    private string? GetLogoPath()
+    {
+        var basePath = Configuration["DocumentsBasePath"] ?? "ToolDocuments";
+        if (!Path.IsPathRooted(basePath))
+        {
+            var kanbanRoot = Directory.GetParent(Env.ContentRootPath)?.FullName ?? Env.ContentRootPath;
+            basePath = Path.Combine(kanbanRoot, basePath);
+        }
+        var logoPath = Path.Combine(Directory.GetParent(basePath)?.FullName ?? basePath, "logo.png");
+        return File.Exists(logoPath) ? logoPath : null;
+    }
+
+    private byte[] GenerateSampleQuotePdf(string? logoPath)
+    {
+        var model = new QuotePdfModel
+        {
+            QuoteNumber = "SAMPLE-001",
+            QuoteDate = DateTime.Today,
+            QuotedBy = "C. Dixon",
+            CustomerName = "Sample Customer Inc.",
+            AttentionTo = "John Smith",
+            Reference = "Email inquiry",
+            PaymentTerms = template.DefaultPaymentTerms,
+            ToolGroups = new List<QuotePdfToolGroup>
+            {
+                new QuotePdfToolGroup
+                {
+                    ToolCode = "P12345WD",
+                    Description = "Sample Die - Supply H13 material - Machine & Heat Treat complete per print - Rev A1",
+                    LeadTime = "6 weeks",
+                    PriceTiers = new List<QuotePdfPriceTier>
+                    {
+                        new QuotePdfPriceTier { QuantityDisplay = "1", Quantity = 1, UnitPrice = 450, ExtendedPrice = 450 },
+                        new QuotePdfPriceTier { QuantityDisplay = "2", Quantity = 2, UnitPrice = 400, ExtendedPrice = 800 }
+                    }
+                },
+                new QuotePdfToolGroup
+                {
+                    ToolCode = "P12346WK",
+                    Description = "KO Pin - Supply H13 material - Machine & Heat Treat complete per print - Rev A1",
+                    LeadTime = "6 weeks",
+                    PriceTiers = new List<QuotePdfPriceTier>
+                    {
+                        new QuotePdfPriceTier { QuantityDisplay = "2", Quantity = 2, UnitPrice = 300, ExtendedPrice = 600 }
+                    }
+                }
+            }
+        };
+
+        return QuotePdfService.GeneratePdf(model, template, logoPath);
+    }
+
+    private byte[] GenerateSamplePurchaseOrderPdf(string? logoPath)
+    {
+        var model = new BladesPurchaseOrderModel
+        {
+            PoNumber = "B-SAMPLE-001",
+            WoParent = "WO-12345",
+            Date = DateTime.Today,
+            Lines = new List<BladesPurchaseOrderLine>
+            {
+                new BladesPurchaseOrderLine
+                {
+                    WorkOrderNumber = "1-1",
+                    Quantity = 2,
+                    ToolCode = "P12345WD",
+                    DieType = "Sample Die",
+                    Revision = "A1"
+                }
+            }
+        };
+
+        return BladesPurchaseOrderPdfService.GeneratePdf(model, template, logoPath);
+    }
+
+    private byte[] GenerateSampleSbsmOrderPdf()
+    {
+        var model = new SbsmOrderModel
+        {
+            PoNumber = "SBSM-SAMPLE-001",
+            WoNumber = "WO-12345",
+            Date = DateTime.Today,
+            DeliveryDate = DateTime.Today.AddDays(7),
+            From = "C. Dixon",
+            Lines = new List<SbsmOrderLine>
+            {
+                new SbsmOrderLine
+                {
+                    WoLineNumber = "1",
+                    Pieces = 4,
+                    Grade = "H13",
+                    Size = "2.500 DIA",
+                    Length = "4.000"
+                }
+            }
+        };
+
+        return SbsmOrderPdfService.GeneratePdf(model, template);
+    }
+}

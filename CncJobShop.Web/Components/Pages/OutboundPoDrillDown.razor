@@ -1,3 +1,4 @@
+@page "/outbound-po/{OutboundPurchaseOrderId:int}"
 @using CncJobShop.Domain.Entities
 @using CncJobShop.Infrastructure.Data
 @using Microsoft.EntityFrameworkCore
@@ -5,8 +6,7 @@
 @inject ApplicationDbContext DbContext
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
-@inject TabManager TabManager
-@inject IJSRuntime JSRuntime
+@inject IJSRuntime JS
 @rendermode InteractiveServer
 
 @if (loading)
@@ -355,10 +355,8 @@ else
             await DbContext.SaveChangesAsync();
             Snackbar.Add($"PO {poNumber} deleted.", Severity.Success);
 
-            // Close this tab
-            var activeTab = TabManager.ActiveTab;
-            if (activeTab != null)
-                TabManager.CloseTab(activeTab.Id);
+            // Navigate back to PO list
+            await JS.InvokeVoidAsync("history.back");
         }
         catch (Exception ex)
         {
@@ -371,20 +369,12 @@ else
     private async Task DownloadPdf()
     {
         if (po == null) return;
-        await JSRuntime.InvokeVoidAsync("open", $"/api/outbound-po/{po.Id}/pdf");
+        await JS.InvokeVoidAsync("open", $"/api/outbound-po/{po.Id}/pdf");
     }
 
-    private void OpenToolDrillDown(OutboundPurchaseOrderLine line)
+    private async Task OpenToolDrillDown(OutboundPurchaseOrderLine line)
     {
-        var parameters = new Dictionary<string, object>
-        {
-            ["ToolId"] = line.ToolId
-        };
-        TabManager.OpenTab($"Drill Down: {line.ToolCode}",
-            Icons.Material.Filled.ZoomIn,
-            typeof(Pages.ToolDrillDown),
-            parameters,
-            singleton: false);
+        await JS.InvokeVoidAsync("openInNewTab", $"/tool/{line.ToolId}");
     }
 
     private Color GetStatusColor(string status) => status switch

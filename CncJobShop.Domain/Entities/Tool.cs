@@ -93,7 +93,15 @@ namespace CncJobShop.Domain.Entities
                 ? Math.Round(StockOd.Value * StockOd.Value * StockLength.Value * 0.223m, 0)
                 : null;
 
-        // --- Die types that support stock length calculation ---
+        // --- Stock calculation using database standards (via static Func) ---
+        // These delegates are set by StockCalculationCache at app startup.
+        // If not set, the hardcoded fallback logic is used.
+
+        public static Func<decimal?, StockStandard?, decimal?>? StockOdCalculator { get; set; }
+        public static Func<decimal?, string?, decimal?>? StockLengthCalculator { get; set; }
+        public static Func<string?, StockStandard?>? GetStandardForDieType { get; set; }
+
+        // --- Fallback die types (used when database standards not loaded) ---
 
         private static readonly HashSet<string> BottleBellTypes = new(StringComparer.OrdinalIgnoreCase)
             { "Bottle Die", "Bell Die" };
@@ -106,6 +114,14 @@ namespace CncJobShop.Domain.Entities
 
         private decimal? CalculateStockOd()
         {
+            // Use database calculator if available
+            if (StockOdCalculator != null)
+            {
+                var standard = GetStandardForDieType?.Invoke(DieType);
+                return StockOdCalculator(FinishOdMm, standard);
+            }
+
+            // Fallback to hardcoded logic
             var odIn = FinishOdIn;
             if (!odIn.HasValue || odIn.Value <= 0)
                 return null;
@@ -129,6 +145,13 @@ namespace CncJobShop.Domain.Entities
 
         private decimal? CalculateStockLength()
         {
+            // Use database calculator if available
+            if (StockLengthCalculator != null)
+            {
+                return StockLengthCalculator(FinishLengthMm, DieType);
+            }
+
+            // Fallback to hardcoded logic
             var lenIn = FinishLengthIn;
             if (!lenIn.HasValue || lenIn.Value <= 0 || string.IsNullOrWhiteSpace(DieType))
                 return null;

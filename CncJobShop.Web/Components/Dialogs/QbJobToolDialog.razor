@@ -1,0 +1,141 @@
+@using MudBlazor
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@inject ApplicationDbContext DbContext
+
+<MudDialog>
+    <TitleContent>
+        <MudText Typo="Typo.h6">
+            <MudIcon Icon="@Icons.Material.Filled.Build" Class="mr-2" />
+            @(IsNew ? "Add Tool to QB Job" : "Edit Tool Quantity")
+        </MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudStack Spacing="3">
+            @if (IsNew)
+            {
+                <MudAutocomplete T="Tool"
+                                 Label="Tool"
+                                 @bind-Value="selectedTool"
+                                 SearchFunc="SearchTools"
+                                 ToStringFunc="@(t => t?.ToolCode ?? "")"
+                                 Variant="Variant.Outlined"
+                                 Dense="true"
+                                 ShowProgressIndicator="true">
+                    <ItemTemplate Context="tool">
+                        <MudStack Row="true" Justify="Justify.SpaceBetween" Style="width: 100%">
+                            <MudText>@tool.ToolCode</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@tool.Description</MudText>
+                        </MudStack>
+                    </ItemTemplate>
+                </MudAutocomplete>
+            }
+            else
+            {
+                <MudTextField Value="@PurchaseOrderTool.Tool?.ToolCode"
+                              Label="Tool"
+                              Variant="Variant.Outlined"
+                              Disabled="true" />
+            }
+
+            <MudNumericField T="int" @bind-Value="quantity"
+                             Label="Ordered Quantity"
+                             Variant="Variant.Outlined"
+                             Min="0"
+                             HelperText="Total quantity ordered on the blanket PO for this tool" />
+
+            <MudTextField @bind-Value="notes"
+                          Label="Notes"
+                          Variant="Variant.Outlined"
+                          Lines="2" />
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary"
+                   Variant="Variant.Filled"
+                   Disabled="@(IsNew && selectedTool == null)"
+                   OnClick="Submit">
+            @(IsNew ? "Add" : "Save")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter]
+    public PurchaseOrderTool PurchaseOrderTool { get; set; } = new();
+
+    [Parameter]
+    public bool IsNew { get; set; }
+
+    [Parameter]
+    public int PurchaseOrderId { get; set; }
+
+    [Parameter]
+    public List<int> ExistingToolIds { get; set; } = new();
+
+    private Tool? selectedTool;
+    private int quantity;
+    private string? notes;
+
+    protected override void OnInitialized()
+    {
+        if (!IsNew)
+        {
+            selectedTool = PurchaseOrderTool.Tool;
+            quantity = PurchaseOrderTool.QuantityOrdered;
+            notes = PurchaseOrderTool.Notes;
+        }
+    }
+
+    private async Task<IEnumerable<Tool>> SearchTools(string value, CancellationToken ct)
+    {
+        var query = DbContext.Tools
+            .Where(t => t.IsActive)
+            .Where(t => !ExistingToolIds.Contains(t.Id)); // Exclude already added tools
+
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            var search = value.ToLower();
+            query = query.Where(t =>
+                (t.ToolCode != null && t.ToolCode.ToLower().Contains(search)) ||
+                (t.Description != null && t.Description.ToLower().Contains(search)));
+        }
+
+        return await query
+            .OrderBy(t => t.ToolCode)
+            .Take(20)
+            .ToListAsync(ct);
+    }
+
+    private void Cancel() => MudDialog.Cancel();
+
+    private void Submit()
+    {
+        if (IsNew)
+        {
+            if (selectedTool == null) return;
+
+            PurchaseOrderTool = new PurchaseOrderTool
+            {
+                PurchaseOrderId = PurchaseOrderId,
+                ToolId = selectedTool.Id,
+                Tool = selectedTool,
+                QuantityOrdered = quantity,
+                Notes = notes,
+                CreatedDate = DateTime.UtcNow
+            };
+        }
+        else
+        {
+            PurchaseOrderTool.QuantityOrdered = quantity;
+            PurchaseOrderTool.Notes = notes;
+        }
+
+        MudDialog.Close(DialogResult.Ok(PurchaseOrderTool));
+    }
+}

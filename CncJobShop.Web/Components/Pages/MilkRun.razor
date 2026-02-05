@@ -241,16 +241,26 @@
                 }
 
                 // Check if WO is fully consumed
+                // Use explicit calculation instead of HydrateWorkOrders to avoid timing issues
+                // with in-memory vs. DB state
                 if (item.WorkOrderId.HasValue)
                 {
                     var wo = await DbContext.WorkOrders.FindAsync(item.WorkOrderId.Value);
                     if (wo != null && wo.Status == "ACTIVE")
                     {
-                        await KanbanCalculator.HydrateWorkOrders(DbContext, new[] { wo });
-                        // QuantityRemaining already accounts for milk run items (subtracted as QuantityOnMilkRun).
-                        // The item being shipped is still QUEUED in DB at this point, so it's already
-                        // reflected in the remaining calculation. Don't subtract item.Quantity again.
-                        if (wo.QuantityRemaining <= 0)
+                        // Calculate total consumed: shipped + to inventory
+                        // Include the current shipment which isn't in DB yet
+                        var existingShipped = await DbContext.WOFlowEvents
+                            .Where(e => e.WorkOrderId == wo.Id && e.EventType == "Ship")
+                            .SumAsync(e => (int?)e.Quantity) ?? 0;
+                        var existingToInventory = await DbContext.WOFlowEvents
+                            .Where(e => e.WorkOrderId == wo.Id && e.EventType == "Inventory")
+                            .SumAsync(e => (int?)e.Quantity) ?? 0;
+
+                        var totalConsumed = existingShipped + existingToInventory + item.Quantity;
+
+                        // Only complete the WO when ALL pieces are consumed (shipped or inventoried)
+                        if (totalConsumed >= wo.QuantityPlanned)
                         {
                             wo.Status = "COMPLETED";
                             wo.DoneDisposition = "Shipped";
@@ -348,15 +358,31 @@
             }
 
             // Check if any affected WOs are fully consumed
+            // Calculate shipped quantities per WO for the items being shipped now
+            var shippedNowByWo = queuedItems
+                .Where(i => i.WorkOrderId.HasValue)
+                .GroupBy(i => i.WorkOrderId!.Value)
+                .ToDictionary(g => g.Key, g => g.Sum(i => i.Quantity));
+
             foreach (var woId in affectedWorkOrderIds)
             {
                 var wo = await DbContext.WorkOrders.FindAsync(woId);
                 if (wo != null && wo.Status == "ACTIVE")
                 {
-                    await KanbanCalculator.HydrateWorkOrders(DbContext, new[] { wo });
-                    // QuantityRemaining already accounts for all milk run items (still QUEUED in DB).
-                    // Don't subtract shipped quantities again — they're already reflected.
-                    if (wo.QuantityRemaining <= 0)
+                    // Calculate total consumed: shipped + to inventory
+                    // Include the current batch which isn't in DB yet
+                    var existingShipped = await DbContext.WOFlowEvents
+                        .Where(e => e.WorkOrderId == wo.Id && e.EventType == "Ship")
+                        .SumAsync(e => (int?)e.Quantity) ?? 0;
+                    var existingToInventory = await DbContext.WOFlowEvents
+                        .Where(e => e.WorkOrderId == wo.Id && e.EventType == "Inventory")
+                        .SumAsync(e => (int?)e.Quantity) ?? 0;
+                    var shippedNow = shippedNowByWo.GetValueOrDefault(woId);
+
+                    var totalConsumed = existingShipped + existingToInventory + shippedNow;
+
+                    // Only complete the WO when ALL pieces are consumed (shipped or inventoried)
+                    if (totalConsumed >= wo.QuantityPlanned)
                     {
                         wo.Status = "COMPLETED";
                         wo.DoneDisposition = "Shipped";

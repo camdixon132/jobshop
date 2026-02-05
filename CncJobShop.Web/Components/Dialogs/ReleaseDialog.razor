@@ -2,6 +2,7 @@
 @using CncJobShop.Domain.Entities
 @using CncJobShop.Infrastructure.Data
 @using Microsoft.EntityFrameworkCore
+@using Microsoft.AspNetCore.Components.Web
 @inject ApplicationDbContext DbContext
 @inject ISnackbar Snackbar
 
@@ -33,11 +34,25 @@
                     }
                 </MudItem>
                 <MudItem xs="12" sm="6">
-                    <MudTextField T="string"
-                                  Value="@(selectedPo != null ? $"{selectedPo.QbNumber} - {selectedPo.CustomerName}" : "")"
-                                  Label="QB Number"
-                                  Variant="Variant.Outlined"
-                                  Disabled="true" />
+                    @if (IsEdit)
+                    {
+                        <MudTextField T="string"
+                                      Value="@GetQbNumberDisplay()"
+                                      Label="QB Number"
+                                      Variant="Variant.Outlined"
+                                      Disabled="true" />
+                    }
+                    else
+                    {
+                        <MudAutocomplete T="string"
+                                         Value="@selectedQbNumber"
+                                         SearchFunc="@SearchQbNumbers"
+                                         ValueChanged="OnQbNumberChanged"
+                                         Label="QB Number"
+                                         Variant="Variant.Outlined"
+                                         Clearable="true"
+                                         ResetValueOnEmptyText="true" />
+                    }
                 </MudItem>
 
                 <MudItem xs="12" sm="6">
@@ -59,7 +74,8 @@
                 </MudItem>
 
                 <MudItem xs="12" sm="6">
-                    <MudDatePicker @bind-Date="dueDate"
+                    <MudDatePicker Date="dueDate"
+                                   DateChanged="OnDueDateChanged"
                                    Label="Due Date"
                                    Required="true"
                                    Variant="Variant.Outlined" />
@@ -105,22 +121,23 @@
                         var index = i;
                         <MudItem xs="12" sm="5">
                             <MudAutocomplete T="Tool"
+                                             @ref="toolAutoCompleteRefs[index]"
                                              Value="@selectedLineTools[index]"
                                              SearchFunc="@SearchTools"
                                              ToStringFunc="@(t => t == null ? "" : $"{t.ToolCode} - {t.Description}")"
-                                             ValueChanged="@((Tool t) => OnLineToolSelected(index, t))"
+                                             ValueChanged="@((Tool t) => OnLineToolSelectedAndAdvance(index, t))"
                                              Label="Tool"
-                                             Required="true"
                                              Variant="Variant.Outlined"
                                              Clearable="true"
                                              ResetValueOnEmptyText="true" />
                         </MudItem>
                         <MudItem xs="12" sm="5">
-                            <MudNumericField @bind-Value="lineItems[index].QuantityOrdered"
+                            <MudNumericField @ref="qtyFieldRefs[index]"
+                                             @bind-Value="lineItems[index].QuantityOrdered"
                                              Label="Quantity"
-                                             Required="true"
-                                             Min="1"
-                                             Variant="Variant.Outlined" />
+                                             Min="0"
+                                             Variant="Variant.Outlined"
+                                             OnKeyDown="@((e) => OnQuantityKeyDown(e, index))" />
                         </MudItem>
                         <MudItem xs="12" sm="2" Class="d-flex align-center">
                             <MudIconButton Icon="@Icons.Material.Filled.Delete"
@@ -133,7 +150,7 @@
                     {
                         <MudItem xs="12">
                             <MudAlert Severity="Severity.Info" Dense="true">
-                                Add at least one line item with a tool and quantity.
+                                Add at least one line item. Empty lines will be ignored. Press Enter after quantity to add another line.
                             </MudAlert>
                         </MudItem>
                     }
@@ -177,13 +194,20 @@
     private List<Tool> tools = new();
     private List<ReleaseLineItem> lineItems = new();
     private List<Tool?> selectedLineTools = new();
+    private Dictionary<int, MudAutocomplete<Tool>> toolAutoCompleteRefs = new();
+    private Dictionary<int, MudNumericField<int>> qtyFieldRefs = new();
     private PurchaseOrder? selectedPo;
     private string? selectedGknJobNumber;
+    private string? selectedQbNumber;
     private List<string> distinctGknJobNumbers = new();
+    private List<string> distinctQbNumbers = new();
     private Dictionary<string, string> gknToQbLookup = new(); // GKN Job # → QB Number
+    private Dictionary<string, string> qbToGknLookup = new(); // QB Number → GKN Job #
+    private bool isUpdatingFromLink; // Prevent infinite loop when updating linked fields
 
     private DateTime? releaseDate;
     private DateTime? dueDate;
+    private bool dueDateManuallyEdited;
 
     protected override async Task OnInitializedAsync()
     {
@@ -197,15 +221,26 @@
             .OrderBy(t => t.ToolCode)
             .ToListAsync();
 
-        // Build GKN Job # → QB Number lookup from tools
+        // Build GKN Job # ↔ QB Number lookups from tools
         foreach (var tool in tools)
         {
             if (!string.IsNullOrWhiteSpace(tool.JobNumber) && !string.IsNullOrWhiteSpace(tool.QbJobNumber))
             {
                 gknToQbLookup.TryAdd(tool.JobNumber, tool.QbJobNumber);
+                qbToGknLookup.TryAdd(tool.QbJobNumber, tool.JobNumber);
             }
         }
+
         distinctGknJobNumbers = gknToQbLookup.Keys.OrderBy(j => j).ToList();
+
+        // Combine QB numbers from tools AND from PurchaseOrders
+        var allQbNumbers = new HashSet<string>(qbToGknLookup.Keys);
+        foreach (var po in purchaseOrders)
+        {
+            if (!string.IsNullOrWhiteSpace(po.QbNumber))
+                allQbNumbers.Add(po.QbNumber);
+        }
+        distinctQbNumbers = allQbNumbers.OrderBy(q => q).ToList();
 
         releaseDate = Release.ReleaseDate == default ? DateTime.Today : Release.ReleaseDate;
         dueDate = Release.DueDate == default ? DateTime.Today.AddDays(56) : Release.DueDate;
@@ -216,9 +251,12 @@
             // Reverse-lookup GKN Job # from the PO's QbNumber
             if (selectedPo != null)
             {
+                selectedQbNumber = selectedPo.QbNumber;
                 selectedGknJobNumber = gknToQbLookup
                     .FirstOrDefault(kvp => kvp.Value == selectedPo.QbNumber).Key;
             }
+            // In edit mode, consider due date as already set
+            dueDateManuallyEdited = true;
         }
 
         if (!IsEdit)
@@ -241,20 +279,68 @@
 
     private void OnGknJobNumberChanged(string? gknJobNumber)
     {
+        if (isUpdatingFromLink) return;
+
         selectedGknJobNumber = gknJobNumber;
 
         if (!string.IsNullOrWhiteSpace(gknJobNumber) && gknToQbLookup.TryGetValue(gknJobNumber, out var qbNumber))
         {
+            selectedQbNumber = qbNumber;
             selectedPo = purchaseOrders.FirstOrDefault(po => po.QbNumber == qbNumber);
             Release.PurchaseOrderId = selectedPo?.Id ?? 0;
         }
         else
         {
+            selectedQbNumber = null;
             selectedPo = null;
             Release.PurchaseOrderId = 0;
         }
 
         UpdateReleaseNumber();
+    }
+
+    private void OnQbNumberChanged(string? qbNumber)
+    {
+        if (isUpdatingFromLink) return;
+
+        isUpdatingFromLink = true;
+        selectedQbNumber = qbNumber;
+
+        if (!string.IsNullOrWhiteSpace(qbNumber) && qbToGknLookup.TryGetValue(qbNumber, out var gknJobNumber))
+        {
+            selectedGknJobNumber = gknJobNumber;
+            selectedPo = purchaseOrders.FirstOrDefault(po => po.QbNumber == qbNumber);
+            Release.PurchaseOrderId = selectedPo?.Id ?? 0;
+        }
+        else
+        {
+            selectedGknJobNumber = null;
+            selectedPo = null;
+            Release.PurchaseOrderId = 0;
+        }
+
+        UpdateReleaseNumber();
+        isUpdatingFromLink = false;
+    }
+
+    private Task<IEnumerable<string>> SearchQbNumbers(string value, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return Task.FromResult(distinctQbNumbers.AsEnumerable());
+
+        var lower = value.ToLower();
+        var results = distinctQbNumbers.Where(q => q.ToLower().Contains(lower));
+
+        return Task.FromResult(results);
+    }
+
+    private string GetQbNumberDisplay()
+    {
+        if (selectedPo != null)
+            return $"{selectedPo.QbNumber} - {selectedPo.CustomerName}";
+        if (!string.IsNullOrWhiteSpace(selectedQbNumber))
+            return selectedQbNumber;
+        return "";
     }
 
     private Task<IEnumerable<Tool>> SearchTools(string value, CancellationToken token)
@@ -270,34 +356,56 @@
         return Task.FromResult(results);
     }
 
-    private void OnLineToolSelected(int index, Tool? tool)
+    private async Task OnLineToolSelectedAndAdvance(int index, Tool? tool)
     {
         if (index < 0 || index >= lineItems.Count) return;
         selectedLineTools[index] = tool;
         lineItems[index].ToolId = tool?.Id ?? 0;
+
+        // If a tool was selected (not cleared), advance to quantity field
+        if (tool != null)
+        {
+            await Task.Delay(50);
+            if (qtyFieldRefs.TryGetValue(index, out var qtyField))
+            {
+                await qtyField.FocusAsync();
+                await qtyField.SelectAsync();
+            }
+        }
     }
 
     private void OnReleaseDateChanged(DateTime? date)
     {
         releaseDate = date;
         UpdateReleaseNumber();
+
+        // Auto-update due date (release date + 56 days) unless user manually edited it
+        if (!dueDateManuallyEdited && releaseDate.HasValue)
+        {
+            dueDate = releaseDate.Value.AddDays(56);
+        }
+    }
+
+    private void OnDueDateChanged(DateTime? date)
+    {
+        dueDate = date;
+        dueDateManuallyEdited = true;
     }
 
     private void UpdateReleaseNumber()
     {
         if (IsEdit) return;
 
-        if (selectedPo != null && releaseDate.HasValue)
+        if (!string.IsNullOrWhiteSpace(selectedQbNumber) && releaseDate.HasValue)
         {
-            var qbNum = selectedPo.QbNumber;
             var datePart = releaseDate.Value.ToString("yyMMdd");
-            Release.ReleaseNumber = $"R-{qbNum}-{datePart}";
+            Release.ReleaseNumber = $"R-{selectedQbNumber}-{datePart}";
         }
     }
 
     private void AddLineItem()
     {
-        lineItems.Add(new ReleaseLineItem { QuantityOrdered = 1 });
+        lineItems.Add(new ReleaseLineItem { QuantityOrdered = 0 });
         selectedLineTools.Add(null);
     }
 
@@ -310,27 +418,73 @@
         }
     }
 
+    private async Task OnQuantityKeyDown(KeyboardEventArgs e, int index)
+    {
+        // If Enter is pressed on quantity field, add new line and focus the new tool field
+        if (e.Key == "Enter")
+        {
+            // Add a new line if we're on the last one
+            if (index == lineItems.Count - 1)
+            {
+                AddLineItem();
+                StateHasChanged();
+                await Task.Delay(100); // Wait for the new line to render
+            }
+
+            // Focus the next tool field
+            var nextIndex = index + 1;
+            if (nextIndex < lineItems.Count && toolAutoCompleteRefs.TryGetValue(nextIndex, out var toolField))
+            {
+                await toolField.FocusAsync();
+            }
+        }
+    }
+
     private async Task Submit()
     {
         await form.Validate();
 
         if (!form.IsValid) return;
 
-        if (!IsEdit && selectedPo == null)
+        if (!IsEdit && string.IsNullOrWhiteSpace(selectedQbNumber))
         {
-            Snackbar.Add("GKN Job # is required", Severity.Error);
+            Snackbar.Add("QB Number / GKN Job # is required", Severity.Error);
             return;
         }
 
-        if (!IsEdit && lineItems.Count == 0)
+        // If we have a QB number but no PO record, try to find or create it
+        if (!IsEdit && selectedPo == null && !string.IsNullOrWhiteSpace(selectedQbNumber))
         {
-            Snackbar.Add("Add at least one line item", Severity.Error);
-            return;
+            // Try to find existing PO (without ACTIVE filter)
+            selectedPo = await DbContext.PurchaseOrders
+                .FirstOrDefaultAsync(po => po.QbNumber == selectedQbNumber);
+
+            // If not found, auto-create it
+            if (selectedPo == null)
+            {
+                selectedPo = new PurchaseOrder
+                {
+                    QbNumber = selectedQbNumber,
+                    CustomerName = "GKN Driveline",
+                    Status = "ACTIVE",
+                    ValidFrom = DateTime.UtcNow,
+                    ValidUntil = DateTime.UtcNow.AddYears(2),
+                    CreatedDate = DateTime.UtcNow
+                };
+                DbContext.PurchaseOrders.Add(selectedPo);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"QB Job {selectedQbNumber} auto-created", Severity.Info);
+            }
+
+            Release.PurchaseOrderId = selectedPo.Id;
         }
 
-        if (!IsEdit && lineItems.Any(li => li.ToolId == 0))
+        // Filter out empty lines (lines without a tool selected)
+        var validLineItems = lineItems.Where(li => li.ToolId > 0 && li.QuantityOrdered > 0).ToList();
+
+        if (!IsEdit && validLineItems.Count == 0)
         {
-            Snackbar.Add("All line items must have a tool selected", Severity.Error);
+            Snackbar.Add("Add at least one line item with a tool and quantity", Severity.Error);
             return;
         }
 
@@ -341,7 +495,7 @@
 
         if (!IsEdit)
         {
-            Release.LineItems = lineItems;
+            Release.LineItems = validLineItems;
         }
 
         MudDialog.Close(DialogResult.Ok(Release));

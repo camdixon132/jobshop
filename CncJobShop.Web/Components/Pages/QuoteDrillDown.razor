@@ -1,0 +1,346 @@
+@page "/quote/{QuoteId:int}"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@rendermode InteractiveServer
+
+<PageTitle>Quote #@(quote?.QuoteNumber ?? "...")</PageTitle>
+
+@if (loading)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (quote == null)
+{
+    <MudAlert Severity="Severity.Error">Quote not found.</MudAlert>
+}
+else
+{
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-3">
+        <MudText Typo="Typo.h5" GutterBottom="true">
+            <MudIcon Icon="@Icons.Material.Filled.RequestQuote" Class="mr-2" />
+            Quote #@quote.QuoteNumber
+        </MudText>
+        <MudStack Row="true" Spacing="2">
+            <MudButton Variant="Variant.Outlined"
+                       Color="Color.Info"
+                       StartIcon="@Icons.Material.Filled.PictureAsPdf"
+                       OnClick="DownloadPdf">
+                Download PDF
+            </MudButton>
+            <MudButton Variant="Variant.Outlined"
+                       Color="Color.Secondary"
+                       StartIcon="@Icons.Material.Filled.Edit"
+                       OnClick="EditStatus">
+                Edit Status
+            </MudButton>
+        </MudStack>
+    </MudStack>
+
+    @* Status Chip *@
+    <MudStack Row="true" Spacing="4" Class="mb-4" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center">
+        <MudChip T="string" Color="@GetStatusColor(quote.Status)" Size="Size.Medium">
+            @quote.Status
+        </MudChip>
+        @if (quote.PoReceived)
+        {
+            <MudChip T="string" Color="Color.Success" Size="Size.Medium" Icon="@Icons.Material.Filled.CheckCircle">
+                PO Received
+            </MudChip>
+        }
+    </MudStack>
+
+    @* Quote Details *@
+    <MudText Typo="Typo.h6" Class="mt-4 mb-2">Quote Details</MudText>
+    <MudPaper Class="pa-4 mb-4">
+        <MudGrid Spacing="3">
+            <MudItem xs="6" sm="4" md="3">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Quote Date</MudText>
+                <MudText Typo="Typo.body1">@quote.QuoteDate.ToLocalTime().ToString("MMMM d, yyyy")</MudText>
+            </MudItem>
+            <MudItem xs="6" sm="4" md="3">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Quoted By</MudText>
+                <MudText Typo="Typo.body1">@(quote.QuotedBy ?? "—")</MudText>
+            </MudItem>
+            <MudItem xs="6" sm="4" md="3">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Customer</MudText>
+                <MudText Typo="Typo.body1">@(quote.CustomerName ?? "GKN Driveline Americas")</MudText>
+            </MudItem>
+            <MudItem xs="6" sm="4" md="3">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Attention To</MudText>
+                <MudText Typo="Typo.body1">@(quote.AttentionTo ?? "—")</MudText>
+            </MudItem>
+            <MudItem xs="6" sm="4" md="3">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Reference</MudText>
+                <MudText Typo="Typo.body1">@(quote.Reference ?? "—")</MudText>
+            </MudItem>
+            <MudItem xs="6" sm="4" md="3">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">GKN Drawing #</MudText>
+                <MudText Typo="Typo.body1">@(quote.GknDrawingNumber ?? "—")</MudText>
+            </MudItem>
+            <MudItem xs="6" sm="4" md="3">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Payment Terms</MudText>
+                <MudText Typo="Typo.body1">@(quote.PaymentTerms ?? "NET 45 Days")</MudText>
+            </MudItem>
+            <MudItem xs="6" sm="4" md="3">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Lead Time</MudText>
+                <MudText Typo="Typo.body1">@(quote.LeadTime ?? "6 weeks")</MudText>
+            </MudItem>
+            @if (quote.PoReceived)
+            {
+                <MudItem xs="6" sm="4" md="3">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">PO Number</MudText>
+                    <MudText Typo="Typo.body1">@(quote.PoNumber ?? "—")</MudText>
+                </MudItem>
+                @if (quote.PoReceivedDate.HasValue)
+                {
+                    <MudItem xs="6" sm="4" md="3">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">PO Received Date</MudText>
+                        <MudText Typo="Typo.body1">@quote.PoReceivedDate.Value.ToLocalTime().ToString("MM/dd/yyyy")</MudText>
+                    </MudItem>
+                }
+            }
+            <MudItem xs="6" sm="4" md="3">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Created</MudText>
+                <MudText Typo="Typo.body1">@quote.CreatedDate.ToLocalTime().ToString("MM/dd/yyyy")</MudText>
+            </MudItem>
+            @if (quote.LastModifiedDate.HasValue)
+            {
+                <MudItem xs="6" sm="4" md="3">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Last Modified</MudText>
+                    <MudText Typo="Typo.body1">@quote.LastModifiedDate.Value.ToLocalTime().ToString("MM/dd/yyyy")</MudText>
+                </MudItem>
+            }
+        </MudGrid>
+    </MudPaper>
+
+    @* Line Items *@
+    <MudText Typo="Typo.h6" Class="mt-4 mb-2">Line Items (@quote.LineItems.Count)</MudText>
+    @if (quote.LineItems.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">No line items.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+            <thead>
+                <tr>
+                    <th>Tool Code</th>
+                    <th>Description</th>
+                    <th>Type</th>
+                    <th>Die Type</th>
+                    <th>Material</th>
+                    <th>Qty</th>
+                    <th>Unit Price</th>
+                    <th>Extended</th>
+                    <th>Material Cost</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var line in quote.LineItems.OrderBy(l => l.Tool?.ToolCode))
+                {
+                    <tr>
+                        <td>
+                            @if (line.Tool != null)
+                            {
+                                <MudLink Color="Color.Primary"
+                                         Style="cursor: pointer;"
+                                         OnClick="@(() => OpenToolDrillDown(line.Tool))">
+                                    @line.Tool.ToolCode
+                                </MudLink>
+                            }
+                        </td>
+                        <td>@(line.Tool?.Description ?? "—")</td>
+                        <td>@(line.Tool?.Type ?? "—")</td>
+                        <td>@(line.Tool?.DieType ?? "—")</td>
+                        <td>@(line.Tool?.MaterialType ?? "—")</td>
+                        <td>@line.Quantity</td>
+                        <td>$@line.UnitPrice.ToString("F2")</td>
+                        <td><strong>$@((line.Quantity * line.UnitPrice).ToString("F2"))</strong></td>
+                        <td>@(line.TotalMaterialCost.HasValue ? $"${line.TotalMaterialCost.Value:F2}" : "—")</td>
+                    </tr>
+                }
+            </tbody>
+            <tfoot>
+                <tr>
+                    <td colspan="6"></td>
+                    <td><strong>Total:</strong></td>
+                    <td><strong>$@quote.LineItems.Sum(l => l.Quantity * l.UnitPrice).ToString("F2")</strong></td>
+                    <td></td>
+                </tr>
+            </tfoot>
+        </MudSimpleTable>
+
+        @* Price Breaks for each tool *@
+        <MudText Typo="Typo.h6" Class="mt-4 mb-2">Price Breaks by Tool</MudText>
+        @foreach (var line in quote.LineItems.Where(l => l.Tool?.PriceBreaks?.Any() == true).OrderBy(l => l.Tool?.ToolCode))
+        {
+            <MudPaper Class="pa-3 mb-3">
+                <MudText Typo="Typo.subtitle1" Color="Color.Primary" Class="mb-2">
+                    @line.Tool!.ToolCode — @line.Tool.Description
+                </MudText>
+                <MudSimpleTable Dense="true" Bordered="true" Striped="true">
+                    <thead>
+                        <tr>
+                            <th>Quantity</th>
+                            <th>Unit Price</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var pb in line.Tool.PriceBreaks.OrderBy(p => p.Quantity))
+                        {
+                            <tr>
+                                <td>@pb.Quantity+ pc</td>
+                                <td>$@pb.Price.ToString("F2")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            </MudPaper>
+        }
+    }
+
+    @* Notes *@
+    @if (!string.IsNullOrEmpty(quote.Notes))
+    {
+        <MudText Typo="Typo.h6" Class="mt-4 mb-2">Notes</MudText>
+        <MudPaper Class="pa-3 mb-4">
+            <MudText Typo="Typo.body1" Style="white-space: pre-wrap;">@quote.Notes</MudText>
+        </MudPaper>
+    }
+
+    @* Related Work Orders *@
+    @if (relatedWorkOrders.Count > 0)
+    {
+        <MudText Typo="Typo.h6" Class="mt-4 mb-2">Related Work Orders</MudText>
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+            <thead>
+                <tr>
+                    <th>WO #</th>
+                    <th>Tool Code</th>
+                    <th>Qty Planned</th>
+                    <th>Status</th>
+                    <th>Created</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var wo in relatedWorkOrders)
+                {
+                    <tr>
+                        <td>@wo.WorkOrderNumber</td>
+                        <td>
+                            <MudLink Color="Color.Primary"
+                                     Style="cursor: pointer;"
+                                     OnClick="@(() => Navigation.NavigateTo($"/tool/{wo.ToolId}"))">
+                                @wo.Tool?.ToolCode
+                            </MudLink>
+                        </td>
+                        <td>@wo.QuantityPlanned</td>
+                        <td>
+                            <MudChip T="string" Color="@(wo.Status == "ACTIVE" ? Color.Primary : Color.Success)" Size="Size.Small">
+                                @wo.Status
+                            </MudChip>
+                        </td>
+                        <td>@wo.CreatedDate.ToLocalTime().ToString("MM/dd/yyyy")</td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+}
+
+@code {
+    [Parameter]
+    public int QuoteId { get; set; }
+
+    private Quote? quote;
+    private List<WorkOrder> relatedWorkOrders = new();
+    private bool loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task LoadData()
+    {
+        loading = true;
+        try
+        {
+            quote = await DbContext.Quotes
+                .Include(q => q.LineItems)
+                    .ThenInclude(li => li.Tool)
+                        .ThenInclude(t => t.PriceBreaks)
+                .FirstOrDefaultAsync(q => q.Id == QuoteId);
+
+            if (quote == null) return;
+
+            // Find related work orders (work orders for tools on this quote)
+            var toolIds = quote.LineItems.Select(li => li.ToolId).ToList();
+            relatedWorkOrders = await DbContext.WorkOrders
+                .Include(wo => wo.Tool)
+                .Where(wo => toolIds.Contains(wo.ToolId))
+                .OrderByDescending(wo => wo.CreatedDate)
+                .Take(20)
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading quote: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task DownloadPdf()
+    {
+        try
+        {
+            var url = $"/api/quotes/{QuoteId}/pdf";
+            await JS.InvokeVoidAsync("open", url, "_blank");
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error generating PDF: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task EditStatus()
+    {
+        if (quote == null) return;
+
+        var parameters = new DialogParameters { ["Quote"] = quote };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = await DialogService.ShowAsync<CncJobShop.Web.Components.Dialogs.QuoteStatusDialog>("Edit Quote Status", parameters, options);
+        var result = await dialog.Result;
+
+        if (result != null && !result.Canceled)
+        {
+            await LoadData();
+            Snackbar.Add("Quote status updated.", Severity.Success);
+        }
+    }
+
+    private async Task OpenToolDrillDown(Tool tool)
+    {
+        await JS.InvokeVoidAsync("openInNewTab", $"/tool/{tool.Id}");
+    }
+
+    private static Color GetStatusColor(string status) => status switch
+    {
+        "DRAFT" => Color.Default,
+        "SENT" => Color.Info,
+        "ACCEPTED" => Color.Success,
+        "REJECTED" => Color.Error,
+        _ => Color.Default
+    };
+}

@@ -70,13 +70,16 @@ app.MapRazorComponents<CncJobShop.Web.Components.App>()
     .AddInteractiveServerRenderMode();
 
 // Serve master tool documents by ID
-app.MapGet("/api/documents/{id:int}", async (int id, ApplicationDbContext db) =>
+app.MapGet("/api/documents/{id:int}", async (int id, ApplicationDbContext db, IWebHostEnvironment env, IConfiguration config) =>
 {
     var doc = await db.ToolDocuments.FindAsync(id);
-    if (doc == null || !File.Exists(doc.FilePath))
+    if (doc == null) return Results.NotFound();
+
+    var fullPath = ResolveDocumentPath(doc.FilePath, env, config);
+    if (!File.Exists(fullPath))
         return Results.NotFound();
 
-    var contentType = Path.GetExtension(doc.FilePath).ToLowerInvariant() switch
+    var contentType = Path.GetExtension(fullPath).ToLowerInvariant() switch
     {
         ".pdf" => "application/pdf",
         ".png" => "image/png",
@@ -88,7 +91,7 @@ app.MapGet("/api/documents/{id:int}", async (int id, ApplicationDbContext db) =>
         _ => "application/octet-stream"
     };
 
-    return Results.File(doc.FilePath, contentType, doc.FileName);
+    return Results.File(fullPath, contentType, doc.FileName);
 });
 
 // Generate Blades Purchase Order PDF from selected work order IDs
@@ -135,7 +138,7 @@ app.MapPost("/api/blades-po", async (int[] workOrderIds, ApplicationDbContext db
     };
 
     var logoPath = Path.Combine(env.WebRootPath, "images", "bt-logo.jpeg");
-    var pdfBytes = BladesPurchaseOrderPdfService.GeneratePdf(model, logoPath);
+    var pdfBytes = BladesPurchaseOrderPdfService.GeneratePdf(model, null, logoPath);
     var fileName = $"{poNumber} {woParent} Blades PO.pdf".Trim();
 
     return Results.File(pdfBytes, "application/pdf", fileName);
@@ -207,14 +210,169 @@ app.MapPost("/api/sbsm-po", async (int[] workOrderIds, ApplicationDbContext db) 
     return Results.File(pdfBytes, "application/pdf", fileName);
 });
 
-// Download PDF for a persisted outbound purchase order
-app.MapGet("/api/outbound-po/{id:int}/pdf", async (int id, ApplicationDbContext db) =>
+// Download PDF for a persisted outbound purchase order (regenerated on-demand from stored data)
+app.MapGet("/api/outbound-po/{id:int}/pdf", async (int id, ApplicationDbContext db, IWebHostEnvironment env) =>
 {
-    var po = await db.OutboundPurchaseOrders.FindAsync(id);
-    if (po == null || po.PdfData == null || po.PdfData.Length == 0)
-        return Results.NotFound("PO not found or has no PDF.");
-    return Results.File(po.PdfData, "application/pdf", po.PdfFileName);
+    var po = await db.OutboundPurchaseOrders
+        .Include(p => p.Lines.OrderBy(l => l.LineNumber))
+        .FirstOrDefaultAsync(p => p.Id == id);
+
+    if (po == null)
+        return Results.NotFound("PO not found.");
+
+    byte[] pdfBytes;
+    string fileName;
+
+    if (po.VendorType == "Blades")
+    {
+        // Build Blades PO model from stored line data
+        var model = new BladesPurchaseOrderModel
+        {
+            PoNumber = po.PoNumber,
+            WoParent = "", // Not needed for display
+            Date = po.CreatedDate.ToLocalTime(),
+            Lines = po.Lines.Select(line => new BladesPurchaseOrderLine
+            {
+                WorkOrderNumber = line.WorkOrderNumber,
+                Quantity = line.Quantity,
+                ToolCode = line.ToolCode,
+                DieType = line.DieType ?? "",
+                SteamGrooveCount = line.SteamGrooveCount,
+                Revision = line.Revision ?? ""
+            }).ToList()
+        };
+
+        var logoPath = Path.Combine(env.WebRootPath, "images", "bt-logo.jpeg");
+        pdfBytes = BladesPurchaseOrderPdfService.GeneratePdf(model, null, logoPath);
+        fileName = $"{po.PoNumber} Blades PO.pdf";
+    }
+    else if (po.VendorType == "SBSM")
+    {
+        // Build SBSM PO model from stored line data
+        var model = new SbsmOrderModel
+        {
+            PoNumber = po.PoNumber,
+            WoNumber = "", // Extracted from first line if needed
+            Date = po.CreatedDate.ToLocalTime(),
+            DeliveryDate = null,
+            Lines = po.Lines.Select(line => new SbsmOrderLine
+            {
+                Pieces = line.Quantity,
+                WoLineNumber = line.WorkOrderNumber,
+                Grade = line.MaterialType ?? "H13",
+                Size = line.StockOd.HasValue ? $"{FormatFraction(line.StockOd.Value)}\" Dia." : "",
+                Length = line.StockLength.HasValue ? $"{FormatFraction(line.StockLength.Value)}\"" : ""
+            }).ToList()
+        };
+
+        pdfBytes = SbsmOrderPdfService.GeneratePdf(model);
+        fileName = $"{po.PoNumber} SBSM PO.pdf";
+    }
+    else
+    {
+        return Results.BadRequest($"Unknown vendor type: {po.VendorType}");
+    }
+
+    return Results.File(pdfBytes, "application/pdf", fileName);
 });
+
+// Generate Quote PDF by quote ID
+app.MapGet("/api/quotes/{id:int}/pdf", async (int id, ApplicationDbContext db, IWebHostEnvironment env) =>
+{
+    var quote = await db.Quotes
+        .Include(q => q.LineItems)
+            .ThenInclude(li => li.Tool)
+                .ThenInclude(t => t.PriceBreaks)
+        .FirstOrDefaultAsync(q => q.Id == id);
+
+    if (quote == null)
+        return Results.NotFound("Quote not found.");
+
+    // Build tool groups with price tiers
+    var toolGroups = quote.LineItems.Select(li =>
+    {
+        var tool = li.Tool;
+        var description = QuotePdfService.BuildDescription(
+            tool?.DieType,
+            tool?.MaterialType,
+            tool?.Revision);
+
+        var priceTiers = new List<QuotePdfPriceTier>();
+
+        // First tier: the line item's qty/price
+        priceTiers.Add(new QuotePdfPriceTier
+        {
+            QuantityDisplay = li.Quantity.ToString(),
+            Quantity = li.Quantity,
+            UnitPrice = li.UnitPrice,
+            ExtendedPrice = li.Quantity * li.UnitPrice,
+            IsFirstTier = true
+        });
+
+        // Additional tiers from tool's price breaks
+        if (tool?.PriceBreaks != null)
+        {
+            foreach (var pb in tool.PriceBreaks.OrderBy(p => p.Quantity))
+            {
+                // Format qty display as range (e.g., "4 - 8")
+                var qtyDisplay = $"{pb.Quantity}+";
+
+                priceTiers.Add(new QuotePdfPriceTier
+                {
+                    QuantityDisplay = qtyDisplay,
+                    Quantity = pb.Quantity,
+                    UnitPrice = pb.Price,
+                    ExtendedPrice = null,
+                    IsFirstTier = false
+                });
+            }
+        }
+
+        return new QuotePdfToolGroup
+        {
+            ToolCode = tool?.ToolCode ?? "",
+            Description = description,
+            LeadTime = quote.LeadTime ?? "6 weeks",
+            PriceTiers = priceTiers
+        };
+    }).ToList();
+
+    var model = new QuotePdfModel
+    {
+        QuoteNumber = quote.QuoteNumber,
+        QuoteDate = quote.QuoteDate.ToLocalTime(),
+        QuotedBy = quote.QuotedBy ?? "",
+        CustomerName = quote.CustomerName ?? "GKN Driveline Americas",
+        AttentionTo = quote.AttentionTo,
+        Reference = quote.Reference,
+        PaymentTerms = quote.PaymentTerms ?? "NET 45 Days",
+        LeadTime = quote.LeadTime ?? "6 weeks",
+        Notes = quote.Notes,
+        ToolGroups = toolGroups
+    };
+
+    var logoPath = Path.Combine(env.WebRootPath, "images", "bt-logo.jpeg");
+    var pdfBytes = QuotePdfService.GeneratePdf(model, null, logoPath);
+    var fileName = $"Quote {quote.QuoteNumber}.pdf";
+
+    return Results.File(pdfBytes, "application/pdf", fileName);
+});
+
+// Helper: resolve a stored document path (relative or absolute) to a full filesystem path
+static string ResolveDocumentPath(string storedPath, IWebHostEnvironment env, IConfiguration config)
+{
+    // If already absolute, use as-is (backwards compat for any unconverted records)
+    if (Path.IsPathRooted(storedPath))
+        return storedPath;
+
+    var basePath = config["DocumentsBasePath"] ?? "ToolDocuments";
+    if (!Path.IsPathRooted(basePath))
+    {
+        var kanbanRoot = Directory.GetParent(env.ContentRootPath)?.FullName ?? env.ContentRootPath;
+        basePath = Path.Combine(kanbanRoot, basePath);
+    }
+    return Path.Combine(basePath, storedPath);
+}
 
 // Helper: format decimal as clean fraction-friendly string (e.g. 4.5, 8.5, 5.25)
 static string FormatFraction(decimal value)
@@ -232,6 +390,13 @@ using (var scope = app.Services.CreateScope())
 {
     var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
     DbSeeder.SeedData(context);
+}
+
+// Load stock calculation standards into cache
+using (var scope = app.Services.CreateScope())
+{
+    var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    await StockCalculationCache.LoadAsync(context);
 }
 
 app.Run();

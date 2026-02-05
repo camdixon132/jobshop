@@ -15,6 +15,7 @@ namespace CncJobShop.Infrastructure.Data
         // DbSet properties
         public DbSet<Tool> Tools { get; set; } = null!;
         public DbSet<PurchaseOrder> PurchaseOrders { get; set; } = null!;
+        public DbSet<PurchaseOrderTool> PurchaseOrderTools { get; set; } = null!;
         public DbSet<Release> Releases { get; set; } = null!;
         public DbSet<ReleaseLineItem> ReleaseLineItems { get; set; } = null!;
         public DbSet<WorkOrder> WorkOrders { get; set; } = null!;
@@ -29,6 +30,12 @@ namespace CncJobShop.Infrastructure.Data
         public DbSet<Vendor> Vendors { get; set; } = null!;
         public DbSet<OutboundPurchaseOrder> OutboundPurchaseOrders { get; set; } = null!;
         public DbSet<OutboundPurchaseOrderLine> OutboundPurchaseOrderLines { get; set; } = null!;
+        public DbSet<Quote> Quotes { get; set; } = null!;
+        public DbSet<QuoteLineItem> QuoteLineItems { get; set; } = null!;
+        public DbSet<PdfTemplate> PdfTemplates { get; set; } = null!;
+        public DbSet<Customer> Customers { get; set; } = null!;
+        public DbSet<StockStandard> StockStandards { get; set; } = null!;
+        public DbSet<DieTypeMapping> DieTypeMappings { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -48,6 +55,22 @@ namespace CncJobShop.Infrastructure.Data
             {
                 entity.HasIndex(po => po.QbNumber).IsUnique();
                 entity.HasIndex(po => po.Status);
+            });
+
+            // Configure PurchaseOrderTool entity
+            modelBuilder.Entity<PurchaseOrderTool>(entity =>
+            {
+                entity.HasIndex(pot => new { pot.PurchaseOrderId, pot.ToolId }).IsUnique();
+
+                entity.HasOne(pot => pot.PurchaseOrder)
+                    .WithMany(po => po.PurchaseOrderTools)
+                    .HasForeignKey(pot => pot.PurchaseOrderId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(pot => pot.Tool)
+                    .WithMany()
+                    .HasForeignKey(pot => pot.ToolId)
+                    .OnDelete(DeleteBehavior.Restrict);
             });
 
             // Configure Release entity
@@ -265,6 +288,127 @@ namespace CncJobShop.Infrastructure.Data
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired(false);
             });
+
+            // Configure Quote entity
+            modelBuilder.Entity<Quote>(entity =>
+            {
+                entity.HasIndex(q => q.QuoteNumber).IsUnique();
+                entity.HasIndex(q => q.Status);
+                entity.HasIndex(q => q.QuoteDate);
+                entity.HasIndex(q => q.GknDrawingNumber);
+            });
+
+            // Configure QuoteLineItem entity
+            modelBuilder.Entity<QuoteLineItem>(entity =>
+            {
+                entity.HasIndex(qli => qli.QuoteId);
+                entity.HasIndex(qli => qli.ToolId);
+
+                entity.HasOne(qli => qli.Quote)
+                    .WithMany(q => q.LineItems)
+                    .HasForeignKey(qli => qli.QuoteId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(qli => qli.Tool)
+                    .WithMany()
+                    .HasForeignKey(qli => qli.ToolId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            // Configure PdfTemplate entity
+            modelBuilder.Entity<PdfTemplate>(entity =>
+            {
+                entity.HasIndex(t => t.Name);
+                entity.HasIndex(t => t.TemplateType);
+                entity.HasIndex(t => new { t.TemplateType, t.IsDefault })
+                    .HasFilter("\"IsDefault\" = true")
+                    .IsUnique();
+            });
+
+            // Configure Customer entity
+            modelBuilder.Entity<Customer>(entity =>
+            {
+                entity.HasIndex(c => c.Name).IsUnique();
+            });
+
+            // Configure StockStandard entity
+            modelBuilder.Entity<StockStandard>(entity =>
+            {
+                entity.HasIndex(s => s.Name).IsUnique();
+            });
+
+            // Configure DieTypeMapping entity
+            modelBuilder.Entity<DieTypeMapping>(entity =>
+            {
+                entity.HasIndex(d => d.DieTypeName).IsUnique();
+
+                entity.HasOne(d => d.StockStandard)
+                    .WithMany(s => s.DieTypeMappings)
+                    .HasForeignKey(d => d.StockStandardId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            // Seed Stock Standards with current hardcoded values
+            modelBuilder.Entity<StockStandard>().HasData(
+                new StockStandard
+                {
+                    Id = 1,
+                    Name = "Die Standard",
+                    Description = "Standard stock calculation for bottle dies and bell dies. Rounds OD UP, length to NEAREST 1/8\", then adds 0.25\".",
+                    OdRoundingThreshold = 3.0m,
+                    OdRoundingAboveIncrement = 0.25m,
+                    OdRoundingBelowIncrement = 0.125m,
+                    OdRoundingDirection = "Up",
+                    LengthRoundingIncrement = 0.125m,
+                    LengthRoundingDirection = "Nearest",
+                    LengthOffset = 0.25m,
+                    IsSystem = true,
+                    CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+                },
+                new StockStandard
+                {
+                    Id = 2,
+                    Name = "KO Pin Standard",
+                    Description = "Stock calculation for knockout pins. Rounds OD UP, length to NEAREST 1/8\", then adds 2.0\" for gripping/chucking.",
+                    OdRoundingThreshold = 3.0m,
+                    OdRoundingAboveIncrement = 0.25m,
+                    OdRoundingBelowIncrement = 0.125m,
+                    OdRoundingDirection = "Up",
+                    LengthRoundingIncrement = 0.125m,
+                    LengthRoundingDirection = "Nearest",
+                    LengthOffset = 2.0m,
+                    IsSystem = true,
+                    CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+                },
+                new StockStandard
+                {
+                    Id = 3,
+                    Name = "Insert/Punch Standard",
+                    Description = "Stock calculation for inserts and punches. Rounds OD UP, length to NEAREST 1/8\", then adds 1.5\".",
+                    OdRoundingThreshold = 3.0m,
+                    OdRoundingAboveIncrement = 0.25m,
+                    OdRoundingBelowIncrement = 0.125m,
+                    OdRoundingDirection = "Up",
+                    LengthRoundingIncrement = 0.125m,
+                    LengthRoundingDirection = "Nearest",
+                    LengthOffset = 1.5m,
+                    IsSystem = true,
+                    CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+                }
+            );
+
+            // Seed Die Type Mappings with current hardcoded values
+            modelBuilder.Entity<DieTypeMapping>().HasData(
+                // Die Standard mappings
+                new DieTypeMapping { Id = 1, DieTypeName = "Bottle Die", StockStandardId = 1, CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc) },
+                new DieTypeMapping { Id = 2, DieTypeName = "Bell Die", StockStandardId = 1, CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc) },
+                // KO Pin Standard mappings
+                new DieTypeMapping { Id = 3, DieTypeName = "KO Pin", StockStandardId = 2, CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc) },
+                // Insert/Punch Standard mappings
+                new DieTypeMapping { Id = 4, DieTypeName = "Insert", StockStandardId = 3, CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc) },
+                new DieTypeMapping { Id = 5, DieTypeName = "Punch", StockStandardId = 3, CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc) },
+                new DieTypeMapping { Id = 6, DieTypeName = "Insert Sleeve", StockStandardId = 3, CreatedDate = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc) }
+            );
         }
 
         public override int SaveChanges()
@@ -301,6 +445,14 @@ namespace CncJobShop.Infrastructure.Data
                 else if (entry.Entity is Vendor vendor)
                 {
                     vendor.LastModifiedDate = DateTime.UtcNow;
+                }
+                else if (entry.Entity is PdfTemplate pdfTemplate)
+                {
+                    pdfTemplate.LastModifiedDate = DateTime.UtcNow;
+                }
+                else if (entry.Entity is Customer customer)
+                {
+                    customer.LastModifiedDate = DateTime.UtcNow;
                 }
             }
         }

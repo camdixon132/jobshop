@@ -37,7 +37,23 @@
       "Bash(where:*)",
       "Bash(\"C:\\\\Program Files\\\\PostgreSQL\\\\18\\\\bin\\\\psql.exe\":*)",
       "Bash(PGPASSWORD='Lynnepaul1963@@' \"C:\\\\Program Files\\\\PostgreSQL\\\\18\\\\bin\\\\psql.exe\" -h localhost -p 5432 -U postgres -d cncjobshop -c \"SELECT 1\")",
-      "Bash(PGPASSWORD='Lynnepaul1963@@' \"C:\\\\Program Files\\\\PostgreSQL\\\\18\\\\bin\\\\psql.exe\":*)"
+      "Bash(PGPASSWORD='Lynnepaul1963@@' \"C:\\\\Program Files\\\\PostgreSQL\\\\18\\\\bin\\\\psql.exe\":*)",
+      "Bash(powershell.exe -NoProfile -Command \"[System.IO.File]::Exists\\(''C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\PdfTest\\\\Program.cs''\\)\")",
+      "Bash(powershell.exe -NoProfile -Command \"[Convert]::ToBase64String\\([System.Text.Encoding]::UTF8.GetBytes\\(''Hello World test''\\)\\)\")",
+      "Bash(powershell.exe -NoProfile -Command \"Set-Content -Path ''C:\\\\tmp_writer.py'' -Value ''print\\(42\\)'' -Encoding UTF8; python3 ''C:\\\\tmp_writer.py''\")",
+      "Bash(powershell.exe -NoProfile -Command \"Set-Content -Path ''C:\\\\Users\\\\Cameron\\\\tmp_writer.py'' -Value ''print\\(42\\)'' -Encoding UTF8; python3 ''C:\\\\Users\\\\Cameron\\\\tmp_writer.py''\")",
+      "Bash(powershell.exe -NoProfile -Command \"\n# First, let me read the backup file and check it exists\nTest-Path ''C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\PdfTest\\\\Program_PO_Gen.cs.bak''\n\")",
+      "Bash(powershell.exe -NoProfile -Command \"\n# Write the Python script that will generate Program.cs\n# The Python script uses base64 to avoid all quoting issues\n\n# First, let me create the C# content, base64 encode it, and write a Python decoder\n[string]::Join\\('''', @\\(''hello'',''world''\\)\\)\n\")",
+      "Bash(powershell.exe -NoProfile -Command \"[Convert]::ToBase64String\\([Text.Encoding]::UTF8.GetBytes\\(''test abc 123''\\)\\)\")",
+      "Bash(powershell.exe -NoProfile -Command \"[IO.File]::WriteAllText\\(''C:\\\\Users\\\\Cameron\\\\write_cs.ps1'', ''Write-Host hello''\\)\")",
+      "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"C:\\\\Users\\\\Cameron\\\\write_cs.ps1\")",
+      "Bash(powershell.exe -NoProfile -Command \"\n# Read the existing backup to make sure we have that preserved\n$backup = Get-Content ''C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\PdfTest\\\\Program_PO_Gen.cs.bak'' -Raw\nWrite-Host \\(''Backup preserved: '' + $backup.Length + '' chars''\\)\n\")",
+      "Bash(powershell.exe -NoProfile -Command \"[IO.File]::WriteAllText\\(''C:\\\\Users\\\\Cameron\\\\write_cs.ps1'', [Text.Encoding]::UTF8.GetString\\([Convert]::FromBase64String\\(''V3JpdGUtSG9zdCAiaGVsbG8gZnJvbSBiNjQi''\\)\\)\\)\")",
+      "Bash(powershell.exe -NoProfile -Command \"[IO.File]::WriteAllBytes\\(''C:\\\\Users\\\\Cameron\\\\gen_program.py'', [Convert]::FromBase64String\\(''cHJpbnQoImhlbGxvIGZyb20gYjY0IGRlY29kZWQgc2NyaXB0Iik=''\\)\\)\")",
+      "Bash(powershell.exe -NoProfile -Command \"\\(Get-Item ''C:\\\\Users\\\\Cameron\\\\OneDrive - Buckingham Tool Corp\\\\Desktop\\\\CncJobShop\\\\Kanban\\\\PdfTest\\\\Program_PO_Gen.cs.bak''\\).Length\")",
+      "Bash(dotnet list:*)",
+      "Bash(set:*)",
+      "Bash(psql:*)"
     ]
   }
 }

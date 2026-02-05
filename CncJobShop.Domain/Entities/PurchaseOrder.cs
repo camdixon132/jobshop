@@ -51,6 +51,21 @@ namespace CncJobShop.Domain.Entities
         public string Status { get; set; } = "ACTIVE";
 
         /// <summary>
+        /// Job type classification
+        /// Kanban = regular kanban replenishment job
+        /// Spot Buy = one-time order
+        /// Prototype = prototype/development job
+        /// </summary>
+        [MaxLength(20)]
+        public string JobType { get; set; } = "Kanban";
+
+        /// <summary>
+        /// Customer's PO number (their reference number for this blanket order)
+        /// </summary>
+        [MaxLength(100)]
+        public string? CustomerPoNumber { get; set; }
+
+        /// <summary>
         /// Optional notes about this PO
         /// </summary>
         public string? Notes { get; set; }
@@ -67,6 +82,11 @@ namespace CncJobShop.Domain.Entities
         /// One PO can have many releases over its lifetime
         /// </summary>
         public virtual ICollection<Release> Releases { get; set; } = new List<Release>();
+
+        /// <summary>
+        /// Tools and their ordered quantities on this blanket PO
+        /// </summary>
+        public virtual ICollection<PurchaseOrderTool> PurchaseOrderTools { get; set; } = new List<PurchaseOrderTool>();
 
         /// <summary>
         /// Helper method to check if PO is currently valid

@@ -1,0 +1,108 @@
+@using MudBlazor
+@using CncJobShop.Domain.Entities
+
+<MudDialog>
+    <TitleContent>
+        <MudText Typo="Typo.h6">
+            <MudIcon Icon="@Icons.Material.Filled.Work" Class="mr-2" />
+            @(IsNew ? "Add QB Job" : "Edit QB Job")
+        </MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudForm @ref="form" @bind-IsValid="@isValid">
+            <MudStack Spacing="3">
+                <MudTextField @bind-Value="Job.QbNumber"
+                              Label="QB Number"
+                              Required="true"
+                              RequiredError="QB Number is required"
+                              Variant="Variant.Outlined"
+                              Disabled="@(!IsNew)" />
+
+                <MudTextField @bind-Value="Job.CustomerName"
+                              Label="Customer Name"
+                              Required="true"
+                              RequiredError="Customer name is required"
+                              Variant="Variant.Outlined" />
+
+                <MudTextField @bind-Value="Job.CustomerPoNumber"
+                              Label="Customer PO Number"
+                              Variant="Variant.Outlined"
+                              HelperText="Customer's reference number for this blanket order" />
+
+                <MudSelect T="string" @bind-Value="Job.JobType"
+                           Label="Job Type"
+                           Variant="Variant.Outlined">
+                    <MudSelectItem Value="@("Kanban")">Kanban</MudSelectItem>
+                    <MudSelectItem Value="@("Spot Buy")">Spot Buy</MudSelectItem>
+                    <MudSelectItem Value="@("Prototype")">Prototype</MudSelectItem>
+                </MudSelect>
+
+                <MudSelect T="string" @bind-Value="Job.Status"
+                           Label="Status"
+                           Variant="Variant.Outlined">
+                    <MudSelectItem Value="@("ACTIVE")">Active</MudSelectItem>
+                    <MudSelectItem Value="@("EXPIRED")">Expired</MudSelectItem>
+                    <MudSelectItem Value="@("CANCELLED")">Cancelled</MudSelectItem>
+                </MudSelect>
+
+                <MudDatePicker @bind-Date="validFrom"
+                               Label="Valid From"
+                               Variant="Variant.Outlined" />
+
+                <MudDatePicker @bind-Date="validUntil"
+                               Label="Valid Until"
+                               Variant="Variant.Outlined" />
+
+                <MudTextField @bind-Value="Job.Notes"
+                              Label="Notes"
+                              Variant="Variant.Outlined"
+                              Lines="2" />
+            </MudStack>
+        </MudForm>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary"
+                   Variant="Variant.Filled"
+                   Disabled="@(!isValid)"
+                   OnClick="Submit">
+            @(IsNew ? "Create" : "Save")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance MudDialog { get; set; } = null!;
+
+    [Parameter]
+    public PurchaseOrder Job { get; set; } = new();
+
+    [Parameter]
+    public bool IsNew { get; set; }
+
+    private MudForm form = null!;
+    private bool isValid;
+    private DateTime? validFrom;
+    private DateTime? validUntil;
+
+    protected override void OnInitialized()
+    {
+        validFrom = Job.ValidFrom == default ? DateTime.Today : Job.ValidFrom;
+        validUntil = Job.ValidUntil == default ? DateTime.Today.AddYears(2) : Job.ValidUntil;
+    }
+
+    private void Cancel() => MudDialog.Cancel();
+
+    private void Submit()
+    {
+        if (!isValid) return;
+
+        if (validFrom.HasValue)
+            Job.ValidFrom = DateTime.SpecifyKind(validFrom.Value, DateTimeKind.Utc);
+        if (validUntil.HasValue)
+            Job.ValidUntil = DateTime.SpecifyKind(validUntil.Value, DateTimeKind.Utc);
+
+        MudDialog.Close(DialogResult.Ok(Job));
+    }
+}

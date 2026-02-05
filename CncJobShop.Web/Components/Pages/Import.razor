@@ -5,6 +5,7 @@
 @inject ApplicationDbContext DbContext
 @inject ISnackbar Snackbar
 @inject IWebHostEnvironment Env
+@inject IConfiguration Configuration
 @rendermode InteractiveServer
 
 <PageTitle>Import Data</PageTitle>
@@ -104,6 +105,51 @@
     </MudGrid>
 </MudPaper>
 
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudText Typo="Typo.h6" Class="mb-2">Update Kanban List</MudText>
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Update kanban flags and metadata from the Kanban Master Table.
+        This will NOT delete any tools or touch work orders, releases, shipments, or inventory.
+        Tools removed from the kanban list will have their kanban flag cleared.
+    </MudText>
+    <MudGrid>
+        <MudItem xs="12">
+            <MudTextField T="string"
+                          @bind-Value="kanbanFilePath"
+                          Label="Kanban Master Table File Path"
+                          Variant="Variant.Outlined"
+                          HelperText="Full path to Kanban Master Table.xlsx" />
+        </MudItem>
+        <MudItem xs="12">
+            <MudStack Row="true" Spacing="4">
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Tertiary"
+                           StartIcon="@Icons.Material.Filled.Sync"
+                           OnClick="RunKanbanUpdate"
+                           Disabled="@importingKanban">
+                    @if (importingKanban)
+                    {
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-2" />
+                        <span>Updating...</span>
+                    }
+                    else
+                    {
+                        <span>Update Kanban List</span>
+                    }
+                </MudButton>
+                @if (kanbanUpdateComplete)
+                {
+                    <MudChip T="string"
+                             Color="@(kanbanUpdateSuccess ? Color.Success : Color.Error)"
+                             Size="Size.Medium">
+                        @(kanbanUpdateSuccess ? "Update Successful" : "Update Failed")
+                    </MudChip>
+                }
+            </MudStack>
+        </MudItem>
+    </MudGrid>
+</MudPaper>
+
 @if (logMessages.Count > 0)
 {
     <MudPaper Elevation="2" Class="pa-4">
@@ -131,6 +177,11 @@
     private bool masterToolImportComplete = false;
     private bool masterToolImportSuccess = false;
 
+    private string kanbanFilePath = "";
+    private bool importingKanban = false;
+    private bool kanbanUpdateComplete = false;
+    private bool kanbanUpdateSuccess = false;
+
     protected override void OnInitialized()
     {
         // Default to the known file location
@@ -145,6 +196,10 @@
         var defaultMasterToolPath = Path.Combine(kanbanRoot, "Tool Master Table.xlsx");
         if (File.Exists(defaultMasterToolPath))
             masterToolFilePath = defaultMasterToolPath;
+
+        var defaultKanbanPath = Path.Combine(kanbanRoot, "Kanban Master Table.xlsx");
+        if (File.Exists(defaultKanbanPath))
+            kanbanFilePath = defaultKanbanPath;
     }
 
     private async Task RunImport()
@@ -212,7 +267,13 @@
 
         try
         {
-            var importer = new ExcelImportService(DbContext);
+            var docsBasePath = Configuration["DocumentsBasePath"] ?? "ToolDocuments";
+            if (!Path.IsPathRooted(docsBasePath))
+            {
+                var kanbanRoot = Directory.GetParent(Env.ContentRootPath)?.FullName ?? Env.ContentRootPath;
+                docsBasePath = Path.Combine(kanbanRoot, docsBasePath);
+            }
+            var importer = new ExcelImportService(DbContext, docsBasePath);
             masterToolImportSuccess = await importer.ImportMasterTools(masterToolFilePath);
             logMessages = importer.Log.ToList();
 
@@ -231,6 +292,50 @@
         {
             importingMasterTools = false;
             masterToolImportComplete = true;
+            StateHasChanged();
+        }
+    }
+
+    private async Task RunKanbanUpdate()
+    {
+        if (string.IsNullOrWhiteSpace(kanbanFilePath))
+        {
+            Snackbar.Add("Please enter the kanban file path.", Severity.Warning);
+            return;
+        }
+
+        if (!File.Exists(kanbanFilePath))
+        {
+            Snackbar.Add($"File not found: {kanbanFilePath}", Severity.Error);
+            return;
+        }
+
+        importingKanban = true;
+        kanbanUpdateComplete = false;
+        logMessages.Clear();
+        StateHasChanged();
+
+        try
+        {
+            var importer = new ExcelImportService(DbContext);
+            kanbanUpdateSuccess = await importer.UpdateKanbanFromExcel(kanbanFilePath);
+            logMessages = importer.Log.ToList();
+
+            if (kanbanUpdateSuccess)
+                Snackbar.Add("Kanban list updated!", Severity.Success);
+            else
+                Snackbar.Add("Kanban update failed. Check the log below.", Severity.Error);
+        }
+        catch (Exception ex)
+        {
+            kanbanUpdateSuccess = false;
+            logMessages.Add($"KANBAN UPDATE FAILED: {ex.Message}");
+            Snackbar.Add($"Error: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            importingKanban = false;
+            kanbanUpdateComplete = true;
             StateHasChanged();
         }
     }

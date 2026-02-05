@@ -1,317 +1,117 @@
-using QuestPDF.Fluent;
-using QuestPDF.Helpers;
-using QuestPDF.Infrastructure;
+// PDF Text Extraction Test - using PdfPig
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.Content;
+using System.Text;
+using System.Text.RegularExpressions;
 
-QuestPDF.Settings.License = LicenseType.Community;
+var pdfPath = @"C:\Users\Cameron\OneDrive - Buckingham Tool Corp\Desktop\CncJobShop\Kanban\10524778_Tools_temp\p25927wd2.pdf";
+if (!File.Exists(pdfPath)) { Console.WriteLine($"ERROR: PDF not found at: {pdfPath}"); return; }
 
-// --- Sample data matching the reference PDF ---
-var poNumber = "22877";
-var woParent = "W113";
-var date = new DateTime(2026, 1, 27);
-var lines = new[]
-{
-    new { WO = "W113-1", Qty = 3, ToolCode = "P24807WD", DieType = "Bell Die", SG = (int?)6, Rev = "A1" },
-    new { WO = "W113-2", Qty = 3, ToolCode = "P24808WD", DieType = "Insert Die", SG = (int?)null, Rev = "A1" },
-    new { WO = "W113-3", Qty = 4, ToolCode = "P24597WK", DieType = "KO Pin", SG = (int?)3, Rev = "B1" },
+Console.WriteLine(new string('=', 80));
+Console.WriteLine("PDF TEXT EXTRACTION TEST");
+Console.WriteLine($"File: {Path.GetFileName(pdfPath)}");
+Console.WriteLine($"Size: {new FileInfo(pdfPath).Length:N0} bytes");
+Console.WriteLine(new string('=', 80));
+try {
+using var document = PdfDocument.Open(pdfPath);
+Console.WriteLine($"\nNumber of pages: {document.NumberOfPages}");
+Console.WriteLine("--- APPROACH 1: Full Page Text ---");
+var allText = new StringBuilder();
+for (int i = 1; i <= document.NumberOfPages; i++) {
+  var page = document.GetPage(i);
+  Console.WriteLine($"\nPAGE {i} (Width: {page.Width:F1}, Height: {page.Height:F1})");
+  Console.WriteLine($"  Letters: {page.Letters.Count}");
+  var words = page.GetWords();
+  Console.WriteLine($"  Words: {words.Count()}");
+  if (words.Any()) {
+    Console.WriteLine("  ALL WORDS:");
+    foreach (var word in words) {
+      var fl = word.Letters.FirstOrDefault();
+      var fs = fl != null ? fl.FontSize : 0;
+      Console.WriteLine($"  [{word.BoundingBox.Left:F1},{word.BoundingBox.Bottom:F1}] \"{word.Text}\" (sz:{fs:F1})");
+      allText.AppendLine(word.Text);
+    }
+  } else Console.WriteLine("  ** NO WORDS **");
+  // Raw letters
+  Console.WriteLine($"\n  RAW LETTERS ({page.Letters.Count}):");
+  if (page.Letters.Count > 0) {
+    foreach (var lg in page.Letters.GroupBy(l => Math.Round(l.Location.Y, 0)).OrderByDescending(g => g.Key)) {
+      var lt = new StringBuilder(); double lx = -999;
+      foreach (var le in lg.OrderBy(l => l.Location.X)) {
+        if (lx > -999 && (le.Location.X - lx) > 3.0) lt.Append(' ');
+        lt.Append(le.Value); lx = le.Location.X + le.Width; }
+      Console.WriteLine($"  Y={lg.Key,7:F1}: {lt}"); } }
+  else Console.WriteLine("  ** NO LETTERS **");
+}
+// APPROACH 2: Pattern Search
+Console.WriteLine("\n" + new string('=', 80));
+Console.WriteLine("--- APPROACH 2: Title Block Pattern Search ---");
+Console.WriteLine(new string('=', 80));
+var fullText = allText.ToString();
+var patterns = new Dictionary<string, string> {
+  ["Part Number"] = @"(?:PART\s*(?:NO|NUMBER|#)|P/?N|DWG\s*(?:NO|NUMBER))\s*[:\.]?\s*(\S+)",
+  ["Material"] = @"(?:MATERIAL|MAT(?:'L|L)?|MATL)\s*[:\.]?\s*(.+)",
+  ["Description"] = @"(?:DESC(?:RIPTION)?|NAME|TITLE)\s*[:\.]?\s*(.+)",
+  ["Revision"] = @"(?:REV(?:ISION)?)\s*[:\.]?\s*(\S+)",
+  ["Scale"] = @"(?:SCALE)\s*[:\.]?\s*(\S+)",
+  ["Drawn By"] = @"(?:DRAWN\s*(?:BY)?|DWN)\s*[:\.]?\s*(\S+)",
+  ["Date"] = @"(?:DATE)\s*[:\.]?\s*([\d/\-]+)",
+  ["Dimension mm"] = @"(\d+\.?\d*)\s*(?:mm|MM)",
+  ["GKN/Customer"] = @"(?:GKN|CUSTOMER|COMPANY)\s*[:\.]?\s*(.+)",
 };
+foreach (var kvp in patterns) {
+  var label = kvp.Key; var pattern = kvp.Value;
+  var matches = Regex.Matches(fullText, pattern, RegexOptions.IgnoreCase | RegexOptions.Multiline);
+  if (matches.Count > 0) {
+    Console.WriteLine($"\n  {label}:");
+    foreach (Match m in matches)
+      Console.WriteLine($"    \"{m.Value}\" -> \"{m.Groups[1].Value}\"");
+  } else Console.WriteLine($"\n  {label}: ** NOT FOUND **");
+}
+// APPROACH 3: Spatial Analysis
+Console.WriteLine("\n" + new string('=', 80));
+Console.WriteLine("--- APPROACH 3: Spatial Analysis (Title Block Region) ---");
+Console.WriteLine(new string('=', 80));
+for (int i = 1; i <= document.NumberOfPages; i++) {
+  var page = document.GetPage(i);
+  var pw = page.Width; var ph = page.Height;
+  var tbL = page.Letters.Where(l => l.Location.Y < ph * 0.30 && l.Location.X > pw * 0.50).ToList();
+  Console.WriteLine($"\n  PAGE {i} - Bottom-Right ({tbL.Count} letters):");
+  var search = tbL.Count > 0 ? tbL : page.Letters.Where(l => l.Location.Y < ph * 0.40).ToList();
+  if (tbL.Count == 0) Console.WriteLine($"  (expanded to bottom 40%: {search.Count} letters)");
+  if (search.Count > 0) {
+    foreach (var lg in search.GroupBy(l => Math.Round(l.Location.Y, 0)).OrderByDescending(g => g.Key)) {
+      var lt = new StringBuilder(); double lx = -999;
+      foreach (var ltr in lg.OrderBy(l => l.Location.X))
+        { if (lx > -999 && (ltr.Location.X - lx) > 3.0) lt.Append(' '); lt.Append(ltr.Value); lx = ltr.Location.X + ltr.Width; }
+      Console.WriteLine($"    Y={lg.Key,7:F1}: {lt}"); } } }
 
-var logoPath = Path.Combine("..", "CncJobShop.Web", "wwwroot", "images", "bt-logo.jpeg");
-if (!File.Exists(logoPath))
-    logoPath = Path.Combine("..", "BTC Logo 1.2.jpeg");
+// APPROACH 4: Font analysis
+Console.WriteLine("\n" + new string('=', 80));
+Console.WriteLine("--- APPROACH 4: Font & Size Analysis ---");
+Console.WriteLine(new string('=', 80));
+for (int i = 1; i <= document.NumberOfPages; i++) {
+  var page = document.GetPage(i);
+  Console.WriteLine($"\n  PAGE {i} fonts:");
+  foreach (var fg in page.Letters.GroupBy(l => new { Font = l.FontName ?? "?", Size = Math.Round(l.FontSize, 1) }).OrderByDescending(g => g.Count())) {
+    var sv = string.Join("", fg.Take(50).Select(l => string.IsNullOrEmpty(l.Value) ? " " : l.Value)).Trim();
+    Console.WriteLine($"    {fg.Key.Font,-30} sz:{fg.Key.Size,5:F1} n:{fg.Count(),4} \"{sv}\""); } }
 
-const int TotalTableRows = 22;
-
-var document = Document.Create(container =>
-{
-    container.Page(page =>
-    {
-        page.Size(PageSizes.Letter);
-        page.MarginTop(0.5f, Unit.Inch);
-        page.MarginBottom(0.4f, Unit.Inch);
-        page.MarginLeft(0.6f, Unit.Inch);
-        page.MarginRight(0.6f, Unit.Inch);
-        page.DefaultTextStyle(x => x.FontSize(10).FontFamily("Arial"));
-
-        page.Content().Column(col =>
-        {
-            // === HEADER ===
-            col.Item().Row(row =>
-            {
-                row.RelativeItem().AlignBottom().Text("BUCKINGHAM TOOL")
-                    .FontSize(24).Bold().FontFamily("Old English Text MT");
-
-                if (File.Exists(logoPath))
-                {
-                    row.ConstantItem(70).AlignRight().AlignTop()
-                        .Image(logoPath).FitArea();
-                }
-            });
-
-            // Red horizontal line
-            col.Item().PaddingTop(2).PaddingBottom(2)
-                .LineHorizontal(2).LineColor(Colors.Red.Medium);
-
-            // "Designers & Manufacturers" italic centered
-            col.Item().AlignCenter().Text("Designers & Manufacturers")
-                .FontSize(14).Italic().Bold().FontFamily("Script MT Bold");
-
-            // Tagline
-            col.Item().AlignCenter().PaddingBottom(4).Text(
-                "Tools ~ Gages ~ Jigs ~ Fixtures ~ Details ~ Special Machinery and Experimental ~ Prototypes")
-                .FontSize(8).Italic();
-
-            // "PURCHASE ORDER" large bold centered
-            col.Item().AlignCenter().PaddingTop(8).PaddingBottom(14)
-                .Text("PURCHASE ORDER")
-                .FontSize(20).Bold().FontFamily("Copperplate Gothic Bold");
-
-            // === ADDRESS / INFO BOX ===
-            col.Item().PaddingBottom(10).Border(1).Row(row =>
-            {
-                // Left: Vendor address
-                row.RelativeItem(3).Padding(8).Column(vendor =>
-                {
-                    vendor.Item().Text("Blades Tool").FontSize(11);
-                    vendor.Item().Text("47570 Avante Dr").FontSize(11);
-                    vendor.Item().Text("Wixom, MI 48393").FontSize(11);
-                    vendor.Item().Text("Attn: Dan").FontSize(11);
-                });
-
-                // Right: PO info
-                row.RelativeItem(2).Padding(8).Column(info =>
-                {
-                    info.Item().Row(r =>
-                    {
-                        r.AutoItem().Text("PO #: ").FontSize(12).Bold();
-                        r.AutoItem().Text(poNumber).FontSize(12).Underline();
-                    });
-                    info.Item().PaddingTop(4).Row(r =>
-                    {
-                        r.AutoItem().Text("Date: ").FontSize(12).Bold();
-                        r.AutoItem().Text(date.ToString("M/d/yyyy")).FontSize(12).Underline();
-                    });
-                    info.Item().PaddingTop(4).Row(r =>
-                    {
-                        r.AutoItem().Text("Terms: ").FontSize(12).Bold();
-                        r.AutoItem().Text("Net 30").FontSize(12).Underline();
-                    });
-                });
-            });
-
-            // === TABLE (bordered grid) ===
-            col.Item().Table(table =>
-            {
-                table.ColumnsDefinition(columns =>
-                {
-                    columns.ConstantColumn(65);   // Received
-                    columns.ConstantColumn(65);   // ITEM/Part
-                    columns.ConstantColumn(35);   // QTY
-                    columns.RelativeColumn(3);    // DESCRIPTION
-                    columns.ConstantColumn(40);   // Rev
-                });
-
-                // Helper: style every cell with full grid borders
-                static IContainer CellStyle(IContainer c) =>
-                    c.Border(0.5f).BorderColor(Colors.Grey.Medium).PaddingVertical(3).PaddingHorizontal(5);
-
-                static IContainer HeaderStyle(IContainer c) =>
-                    c.Border(0.5f).BorderColor(Colors.Black).Background(Colors.Grey.Lighten3)
-                     .PaddingVertical(4).PaddingHorizontal(5);
-
-                // Header row
-                table.Header(header =>
-                {
-                    header.Cell().Element(HeaderStyle).Text("Received").Bold().FontSize(9);
-                    header.Cell().Element(HeaderStyle).Text("ITEM/Part").Bold().FontSize(9);
-                    header.Cell().Element(HeaderStyle).Text("QTY").Bold().FontSize(9);
-                    header.Cell().Element(HeaderStyle).Text("DESCRIPTION").Bold().FontSize(9);
-                    header.Cell().Element(HeaderStyle).Text("Rev").Bold().FontSize(9);
-                });
-
-                // Data rows + empty fill rows
-                for (int i = 0; i < TotalTableRows; i++)
-                {
-                    if (i < lines.Length)
-                    {
-                        var line = lines[i];
-
-                        // Build description: "ToolCode   DieType   SG: N"
-                        var desc = line.ToolCode;
-                        if (!string.IsNullOrEmpty(line.DieType))
-                            desc += $"   {line.DieType}";
-                        if (line.SG.HasValue && line.SG.Value > 0)
-                            desc += $"   SG: {line.SG.Value}";
-
-                        table.Cell().Element(CellStyle).Text("").FontSize(9);                          // Received (empty)
-                        table.Cell().Element(CellStyle).Text(line.WO).FontSize(9);                     // ITEM/Part
-                        table.Cell().Element(CellStyle).Text(line.Qty.ToString()).FontSize(9);          // QTY
-                        table.Cell().Element(CellStyle).Text(desc).FontSize(9);                         // DESCRIPTION
-                        table.Cell().Element(CellStyle).Text(line.Rev).FontSize(9);                     // Rev
-                    }
-                    else
-                    {
-                        // Empty grid rows
-                        for (int c = 0; c < 5; c++)
-                            table.Cell().Element(CellStyle).Text(" ").FontSize(9);
-                    }
-                }
-            });
-
-            // Push footer to bottom
-            col.Item().ExtendVertical();
-        });
-
-        // === FOOTER ===
-        page.Footer().Column(footer =>
-        {
-            footer.Item().LineHorizontal(1.5f).LineColor(Colors.Black);
-            footer.Item().PaddingTop(4).Row(row =>
-            {
-                row.RelativeItem().Column(left =>
-                {
-                    left.Item().Text("11915 Market Street").Italic().FontSize(10);
-                    left.Item().Text("Livonia, MI 48150").Italic().FontSize(10);
-                });
-                row.RelativeItem().AlignRight().Column(right =>
-                {
-                    right.Item().AlignRight().Text("Phone: 734-591-2333").Italic().FontSize(10);
-                    right.Item().AlignRight().Text("Fax: 734-591-9047").Italic().FontSize(10);
-                });
-            });
-        });
-    });
-});
-
-var outputPath = Path.GetFullPath(Path.Combine("..", "TestBladesPO.pdf"));
-document.GeneratePdf(outputPath);
-Console.WriteLine($"Blades PDF saved to: {outputPath}");
-
-// ============================
-// SBSM Order Sheet test
-// ============================
-var sbsmDoc = Document.Create(container =>
-{
-    container.Page(page =>
-    {
-        page.Size(PageSizes.Letter);
-        page.MarginTop(0.5f, Unit.Inch);
-        page.MarginBottom(0.5f, Unit.Inch);
-        page.MarginLeft(0.75f, Unit.Inch);
-        page.MarginRight(0.75f, Unit.Inch);
-        page.DefaultTextStyle(x => x.FontSize(11).FontFamily("Arial"));
-
-        page.Content().Column(col =>
-        {
-            // Title
-            col.Item().AlignCenter().PaddingBottom(20)
-                .Text("SBSM Order Sheet").FontSize(12);
-
-            // Header: address left, delivery right
-            col.Item().PaddingBottom(6).Row(row =>
-            {
-                row.RelativeItem().Column(left =>
-                {
-                    left.Item().Text("Buckingham Tool").FontSize(11);
-                    left.Item().Text("11915 Market St").FontSize(11);
-                    left.Item().Text("Livonia, MI 48150").FontSize(11);
-                    left.Item().Text("Phone: 734-591-2333").FontSize(11);
-                });
-                row.RelativeItem().AlignRight().Column(right =>
-                {
-                    right.Item().AlignRight().Row(r =>
-                    {
-                        r.AutoItem().Text("Please confirm delivery for:   ").FontSize(11);
-                        r.AutoItem().Text("1/27/2025").FontSize(11);
-                    });
-                });
-            });
-
-            // PO# and WO#
-            col.Item().PaddingTop(10).AlignCenter().Row(r =>
-            {
-                r.AutoItem().Text("PO#  ").FontSize(11).Bold();
-                r.AutoItem().Text("22874").FontSize(11);
-            });
-            col.Item().PaddingBottom(6).AlignCenter().Row(r =>
-            {
-                r.AutoItem().Text("WO#  ").FontSize(11).Bold();
-                r.AutoItem().Text("120").FontSize(11);
-            });
-
-            // Date and From
-            col.Item().Row(r =>
-            {
-                r.AutoItem().Text("Date:    ").FontSize(11).Bold();
-                r.AutoItem().Text("1/21/2026").FontSize(11);
-            });
-            col.Item().PaddingBottom(12).Row(r =>
-            {
-                r.AutoItem().Text("From:   ").FontSize(11).Bold();
-                r.AutoItem().Text("Cam Dixon").FontSize(11);
-            });
-
-            // Table
-            var sbsmLines = new[]
-            {
-                new { Pieces = 3, WO = "120-1", Grade = "H13", Size = "4.5\" Dia.", Length = "8.5\"" },
-                new { Pieces = 3, WO = "120-2", Grade = "H13", Size = "5.5\" Dia.", Length = "8.5\"" },
-            };
-
-            col.Item().Table(table =>
-            {
-                table.ColumnsDefinition(columns =>
-                {
-                    columns.ConstantColumn(55);
-                    columns.ConstantColumn(65);
-                    columns.ConstantColumn(55);
-                    columns.RelativeColumn(2);
-                    columns.RelativeColumn(2);
-                    columns.RelativeColumn(2);
-                });
-
-                static IContainer SbCellStyle(IContainer c) =>
-                    c.Border(0.5f).BorderColor(Colors.Grey.Medium).PaddingVertical(3).PaddingHorizontal(5);
-
-                static IContainer SbHeaderStyle(IContainer c) =>
-                    c.Border(0.5f).BorderColor(Colors.Black).Background(Colors.Grey.Lighten3)
-                     .PaddingVertical(4).PaddingHorizontal(5);
-
-                table.Header(header =>
-                {
-                    header.Cell().Element(SbHeaderStyle).Text("Pieces").Bold().FontSize(10);
-                    header.Cell().Element(SbHeaderStyle).Text("WO #").Bold().FontSize(10);
-                    header.Cell().Element(SbHeaderStyle).Text("Grade").Bold().FontSize(10);
-                    header.Cell().Element(SbHeaderStyle).Text("Size").Bold().FontSize(10);
-                    header.Cell().Element(SbHeaderStyle).Text("Length").Bold().FontSize(10);
-                    header.Cell().Element(SbHeaderStyle).Text("Delivery").Bold().FontSize(10);
-                });
-
-                const int SbTotalRows = 10;
-                for (int i = 0; i < SbTotalRows; i++)
-                {
-                    if (i < sbsmLines.Length)
-                    {
-                        var sl = sbsmLines[i];
-                        table.Cell().Element(SbCellStyle).Text(sl.Pieces.ToString()).FontSize(10);
-                        table.Cell().Element(SbCellStyle).Text(sl.WO).FontSize(10);
-                        table.Cell().Element(SbCellStyle).Text(sl.Grade).FontSize(10);
-                        table.Cell().Element(SbCellStyle).Text(sl.Size).FontSize(10);
-                        table.Cell().Element(SbCellStyle).Text(sl.Length).FontSize(10);
-                        table.Cell().Element(SbCellStyle).Text("").FontSize(10);
-                    }
-                    else
-                    {
-                        for (int c = 0; c < 6; c++)
-                            table.Cell().Element(SbCellStyle).Text(" ").FontSize(10);
-                    }
-                }
-            });
-
-            col.Item().ExtendVertical();
-        });
-    });
-});
-
-var sbsmPath = Path.GetFullPath(Path.Combine("..", "TestSBSM_PO.pdf"));
-sbsmDoc.GeneratePdf(sbsmPath);
-Console.WriteLine($"SBSM PDF saved to: {sbsmPath}");
+// SUMMARY
+Console.WriteLine("\n" + new string('=', 80));
+Console.WriteLine("SUMMARY");
+Console.WriteLine(new string('=', 80));
+for (int i = 1; i <= document.NumberOfPages; i++) {
+  var page = document.GetPage(i);
+  Console.WriteLine($"  Page {i}: {page.Letters.Count} letters, {page.GetWords().Count()} words"); }
+var tl = Enumerable.Range(1, document.NumberOfPages).Sum(i => document.GetPage(i).Letters.Count);
+if (tl == 0) {
+  Console.WriteLine("\n  CONCLUSION: NO extractable text. OCR needed."); }
+else if (tl < 20)
+  Console.WriteLine("\n  CONCLUSION: Very little text found.");
+else {
+  Console.WriteLine("\n  CONCLUSION: Text IS extractable from this PDF!");
+  Console.WriteLine("  Title block data can likely be programmatically parsed."); }
+} catch (Exception ex) {
+  Console.WriteLine($"\nERROR: {ex.GetType().Name}: {ex.Message}");
+  Console.WriteLine($"\n{ex.StackTrace}"); }

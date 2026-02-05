@@ -1,0 +1,423 @@
+@page "/qb-jobs"
+@using MudBlazor
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+
+<PageTitle>QB Jobs</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="mt-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
+        <MudText Typo="Typo.h4">QB Jobs</MudText>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Add"
+                   Href="/new-qb-job"
+                   Target="_blank">
+            Add QB Job
+        </MudButton>
+    </MudStack>
+
+    <MudPaper Class="pa-4">
+        <MudStack Row="true" Spacing="2" Class="mb-4">
+            <MudTextField @bind-Value="searchText"
+                          Placeholder="Search QB #, Customer..."
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Filled.Search"
+                          Immediate="true"
+                          DebounceInterval="300"
+                          Variant="Variant.Outlined"
+                          Style="max-width: 300px;" />
+            <MudSelect T="string" @bind-Value="statusFilter" Label="Status" Variant="Variant.Outlined" Style="max-width: 150px;">
+                <MudSelectItem Value="@("All")">All</MudSelectItem>
+                <MudSelectItem Value="@("ACTIVE")">Active</MudSelectItem>
+                <MudSelectItem Value="@("EXPIRED")">Expired</MudSelectItem>
+                <MudSelectItem Value="@("CANCELLED")">Cancelled</MudSelectItem>
+            </MudSelect>
+            <MudSpacer />
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="LoadData">
+                Refresh
+            </MudButton>
+        </MudStack>
+
+        @if (isLoading)
+        {
+            <MudProgressLinear Indeterminate="true" />
+        }
+        else
+        {
+            <MudDataGrid T="QbJobSummary" Items="@filteredJobs" Dense="true" Hover="true" Striped="true"
+                         SortMode="SortMode.Multiple" Filterable="false">
+                <Columns>
+                    <PropertyColumn Property="x => x.QbNumber" Title="QB #">
+                        <CellTemplate>
+                            <MudLink Href="@($"/qb-jobs/{context.Item.QbNumber}")" Target="_blank">
+                                @context.Item.QbNumber
+                            </MudLink>
+                        </CellTemplate>
+                    </PropertyColumn>
+                    <PropertyColumn Property="x => x.CustomerName" Title="Customer" />
+                    <PropertyColumn Property="x => x.GknJobNumber" Title="GKN Job #" />
+                    <PropertyColumn Property="x => x.JobType" Title="Type">
+                        <CellTemplate>
+                            <MudChip T="string" Size="Size.Small"
+                                     Color="@GetJobTypeColor(context.Item.JobType)">
+                                @context.Item.JobType
+                            </MudChip>
+                        </CellTemplate>
+                    </PropertyColumn>
+                    <PropertyColumn Property="x => x.Status" Title="Status">
+                        <CellTemplate>
+                            <MudChip T="string" Size="Size.Small"
+                                     Color="@GetStatusColor(context.Item.Status)">
+                                @context.Item.Status
+                            </MudChip>
+                        </CellTemplate>
+                    </PropertyColumn>
+                    <PropertyColumn Property="x => x.TotalOrdered" Title="Ordered" />
+                    <PropertyColumn Property="x => x.TotalShipped" Title="Shipped" />
+                    <PropertyColumn Property="x => x.TotalInProcess" Title="In Process" />
+                    <PropertyColumn Property="x => x.TotalRemaining" Title="Remaining">
+                        <CellTemplate>
+                            <MudText Color="@(context.Item.TotalRemaining > 0 ? Color.Warning : Color.Success)">
+                                @context.Item.TotalRemaining
+                            </MudText>
+                        </CellTemplate>
+                    </PropertyColumn>
+                    <PropertyColumn Property="x => x.OpenReleases" Title="Open Releases" />
+                    <PropertyColumn Property="x => x.OpenWorkOrders" Title="Open WOs" />
+                    <TemplateColumn Title="Actions" Sortable="false">
+                        <CellTemplate>
+                            <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                                           Size="Size.Small"
+                                           OnClick="@(() => OpenEditDialog(context.Item))" />
+                        </CellTemplate>
+                    </TemplateColumn>
+                </Columns>
+            </MudDataGrid>
+
+            <MudStack Row="true" Class="mt-4" Spacing="4">
+                <MudPaper Class="pa-3" Elevation="0" Style="background-color: var(--mud-palette-background-grey);">
+                    <MudText Typo="Typo.caption">Total Jobs: @filteredJobs.Count</MudText>
+                </MudPaper>
+                <MudPaper Class="pa-3" Elevation="0" Style="background-color: var(--mud-palette-background-grey);">
+                    <MudText Typo="Typo.caption">Total Ordered: @filteredJobs.Sum(j => j.TotalOrdered)</MudText>
+                </MudPaper>
+                <MudPaper Class="pa-3" Elevation="0" Style="background-color: var(--mud-palette-background-grey);">
+                    <MudText Typo="Typo.caption">Total Shipped: @filteredJobs.Sum(j => j.TotalShipped)</MudText>
+                </MudPaper>
+                <MudPaper Class="pa-3" Elevation="0" Style="background-color: var(--mud-palette-background-grey);">
+                    <MudText Typo="Typo.caption">Total Remaining: @filteredJobs.Sum(j => j.TotalRemaining)</MudText>
+                </MudPaper>
+            </MudStack>
+        }
+    </MudPaper>
+</MudContainer>
+
+@code {
+    private List<QbJobSummary> allJobs = new();
+    private List<QbJobSummary> filteredJobs = new();
+    private string searchText = "";
+    private string statusFilter = "All";
+    private bool isLoading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task LoadData()
+    {
+        isLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            // First, ensure all QB Jobs from tools exist as PurchaseOrder records
+            await EnsureQbJobsExist();
+
+            // Get all PurchaseOrders (QB Jobs)
+            var purchaseOrders = await DbContext.PurchaseOrders
+                .AsNoTracking()
+                .ToListAsync();
+
+            // Get release line items - load to memory first, then group
+            var releaseLineItems = await DbContext.ReleaseLineItems
+                .Include(li => li.Release)
+                .Where(li => li.Release != null)
+                .AsNoTracking()
+                .ToListAsync();
+
+            var releaseData = releaseLineItems
+                .GroupBy(li => li.Release!.PurchaseOrderId)
+                .Select(g => new
+                {
+                    PurchaseOrderId = g.Key,
+                    TotalOrdered = g.Sum(li => li.QuantityOrdered),
+                    OpenReleases = g.Select(li => li.ReleaseId).Distinct().Count()
+                })
+                .ToList();
+
+            // Get shipped quantities from WOFlowEvents grouped by Release's PurchaseOrderId
+            var shippedData = await DbContext.WOFlowEvents
+                .Include(e => e.Release)
+                .Where(e => e.EventType == "Ship" && e.ReleaseId != null && e.Release != null)
+                .AsNoTracking()
+                .ToListAsync();
+
+            var shippedByPo = shippedData
+                .GroupBy(e => e.Release!.PurchaseOrderId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.Sum(e => e.Quantity)
+                );
+
+            // Get work order data grouped by QB Job
+            var workOrderData = await DbContext.WorkOrders
+                .Where(wo => wo.Status != "SHIPPED" && wo.Status != "CANCELLED")
+                .GroupBy(wo => wo.QbJobNumber)
+                .Select(g => new
+                {
+                    QbJobNumber = g.Key,
+                    InProcessQty = g.Sum(wo => wo.QuantityPlanned),
+                    OpenWorkOrders = g.Count()
+                })
+                .ToListAsync();
+
+            // Get GKN Job # mapping from tools
+            var gknMapping = await DbContext.Tools
+                .Where(t => !string.IsNullOrEmpty(t.QbJobNumber) && !string.IsNullOrEmpty(t.JobNumber))
+                .Select(t => new { t.QbJobNumber, t.JobNumber })
+                .Distinct()
+                .ToListAsync();
+
+            var gknLookup = gknMapping
+                .GroupBy(x => x.QbJobNumber)
+                .ToDictionary(g => g.Key!, g => g.First().JobNumber);
+
+            // Build summary list
+            allJobs = purchaseOrders.Select(po =>
+            {
+                var release = releaseData.FirstOrDefault(r => r.PurchaseOrderId == po.Id);
+                var workOrder = workOrderData.FirstOrDefault(w => w.QbJobNumber == po.QbNumber);
+                gknLookup.TryGetValue(po.QbNumber, out var gknJobNumber);
+                shippedByPo.TryGetValue(po.Id, out var totalShipped);
+
+                return new QbJobSummary
+                {
+                    Id = po.Id,
+                    QbNumber = po.QbNumber,
+                    CustomerName = po.CustomerName,
+                    GknJobNumber = gknJobNumber,
+                    JobType = po.JobType ?? "Kanban",
+                    Status = po.Status,
+                    ValidFrom = po.ValidFrom,
+                    ValidUntil = po.ValidUntil,
+                    TotalOrdered = release?.TotalOrdered ?? 0,
+                    TotalShipped = totalShipped,
+                    TotalInProcess = workOrder?.InProcessQty ?? 0,
+                    OpenReleases = release?.OpenReleases ?? 0,
+                    OpenWorkOrders = workOrder?.OpenWorkOrders ?? 0
+                };
+            }).ToList();
+
+            ApplyFilters();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading data: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task EnsureQbJobsExist()
+    {
+        // Get all distinct QB Job Numbers from tools
+        var toolQbJobs = await DbContext.Tools
+            .Where(t => !string.IsNullOrEmpty(t.QbJobNumber) && t.IsActive)
+            .Select(t => t.QbJobNumber)
+            .Distinct()
+            .ToListAsync();
+
+        // Get existing PurchaseOrder QB numbers
+        var existingQbNumbers = await DbContext.PurchaseOrders
+            .Select(po => po.QbNumber)
+            .ToListAsync();
+
+        // Find QB Jobs that don't have a PurchaseOrder record
+        var missingQbJobs = toolQbJobs
+            .Where(qb => !string.IsNullOrEmpty(qb) && !existingQbNumbers.Contains(qb!))
+            .ToList();
+
+        if (missingQbJobs.Count > 0)
+        {
+            foreach (var qbNumber in missingQbJobs)
+            {
+                var newPo = new PurchaseOrder
+                {
+                    QbNumber = qbNumber!,
+                    CustomerName = "GKN Driveline",
+                    Status = "ACTIVE",
+                    ValidFrom = DateTime.UtcNow,
+                    ValidUntil = DateTime.UtcNow.AddYears(2),
+                    CreatedDate = DateTime.UtcNow
+                };
+                DbContext.PurchaseOrders.Add(newPo);
+            }
+
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"Auto-created {missingQbJobs.Count} QB Job(s) from Kanban tools", Severity.Info);
+        }
+    }
+
+    private void ApplyFilters()
+    {
+        var result = allJobs.AsEnumerable();
+
+        if (!string.IsNullOrWhiteSpace(searchText))
+        {
+            var search = searchText.ToLower();
+            result = result.Where(j =>
+                (j.QbNumber?.ToLower().Contains(search) ?? false) ||
+                (j.CustomerName?.ToLower().Contains(search) ?? false) ||
+                (j.GknJobNumber?.ToLower().Contains(search) ?? false));
+        }
+
+        if (statusFilter != "All")
+        {
+            result = result.Where(j => j.Status == statusFilter);
+        }
+
+        filteredJobs = result.OrderBy(j => j.QbNumber).ToList();
+    }
+
+    private Color GetStatusColor(string status) => status switch
+    {
+        "ACTIVE" => Color.Success,
+        "EXPIRED" => Color.Warning,
+        "CANCELLED" => Color.Error,
+        _ => Color.Default
+    };
+
+    private Color GetJobTypeColor(string jobType) => jobType switch
+    {
+        "Kanban" => Color.Primary,
+        "Spot Buy" => Color.Secondary,
+        "Prototype" => Color.Tertiary,
+        _ => Color.Default
+    };
+
+    private async Task OpenAddDialog()
+    {
+        var parameters = new DialogParameters
+        {
+            ["Job"] = new PurchaseOrder
+            {
+                Status = "ACTIVE",
+                CustomerName = "GKN Driveline",
+                ValidFrom = DateTime.Today,
+                ValidUntil = DateTime.Today.AddYears(2)
+            },
+            ["IsNew"] = true
+        };
+
+        var options = new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true };
+        var dialog = await DialogService.ShowAsync<QbJobDialog>("Add QB Job", parameters, options);
+        var result = await dialog.Result;
+
+        if (result != null && !result.Canceled && result.Data is PurchaseOrder newJob)
+        {
+            try
+            {
+                DbContext.PurchaseOrders.Add(newJob);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"QB Job {newJob.QbNumber} created", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error creating job: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task OpenEditDialog(QbJobSummary job)
+    {
+        var po = await DbContext.PurchaseOrders.FindAsync(job.Id);
+        if (po == null)
+        {
+            Snackbar.Add("Job not found", Severity.Error);
+            return;
+        }
+
+        var parameters = new DialogParameters
+        {
+            ["Job"] = po,
+            ["IsNew"] = false
+        };
+
+        var options = new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true };
+        var dialog = await DialogService.ShowAsync<QbJobDialog>("Edit QB Job", parameters, options);
+        var result = await dialog.Result;
+
+        if (result != null && !result.Canceled && result.Data is PurchaseOrder updatedJob)
+        {
+            try
+            {
+                DbContext.Entry(po).CurrentValues.SetValues(updatedJob);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"QB Job {updatedJob.QbNumber} updated", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error updating job: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private void ViewDetails(QbJobSummary job)
+    {
+        Navigation.NavigateTo($"/qb-jobs/{job.QbNumber}");
+    }
+
+    // Watch for filter changes
+    private string _lastSearchText = "";
+    private string _lastStatusFilter = "All";
+
+    protected override void OnParametersSet()
+    {
+        if (_lastSearchText != searchText || _lastStatusFilter != statusFilter)
+        {
+            _lastSearchText = searchText;
+            _lastStatusFilter = statusFilter;
+            ApplyFilters();
+        }
+    }
+
+    private class QbJobSummary
+    {
+        public int Id { get; set; }
+        public string QbNumber { get; set; } = "";
+        public string CustomerName { get; set; } = "";
+        public string? GknJobNumber { get; set; }
+        public string JobType { get; set; } = "Kanban";
+        public string Status { get; set; } = "";
+        public DateTime ValidFrom { get; set; }
+        public DateTime ValidUntil { get; set; }
+        public int TotalOrdered { get; set; }
+        public int TotalShipped { get; set; }
+        public int TotalInProcess { get; set; }
+        public int TotalRemaining => TotalOrdered - TotalShipped;
+        public int OpenReleases { get; set; }
+        public int OpenWorkOrders { get; set; }
+    }
+}

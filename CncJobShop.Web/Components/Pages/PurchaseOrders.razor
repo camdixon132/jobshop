@@ -6,8 +6,7 @@
 @inject ApplicationDbContext DbContext
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
-@inject TabManager TabManager
-@inject IJSRuntime JSRuntime
+@inject IJSRuntime JS
 @rendermode InteractiveServer
 
 <PageTitle>Purchase Orders</PageTitle>
@@ -205,22 +204,14 @@
         _ => Color.Default
     };
 
-    private void OpenPoDrillDown(PoViewModel po)
+    private async Task OpenPoDrillDown(PoViewModel po)
     {
-        var parameters = new Dictionary<string, object>
-        {
-            ["OutboundPurchaseOrderId"] = po.Id
-        };
-        TabManager.OpenTab($"PO: {po.PoNumber}",
-            Icons.Material.Filled.Receipt,
-            typeof(Pages.OutboundPoDrillDown),
-            parameters,
-            singleton: false);
+        await JS.InvokeVoidAsync("openInNewTab", $"/outbound-po/{po.Id}");
     }
 
     private async Task DownloadPdf(int poId)
     {
-        await JSRuntime.InvokeVoidAsync("open", $"/api/outbound-po/{poId}/pdf");
+        await JS.InvokeVoidAsync("open", $"/api/outbound-po/{poId}/pdf");
     }
 
     private async Task DeletePo(PoViewModel poVm)

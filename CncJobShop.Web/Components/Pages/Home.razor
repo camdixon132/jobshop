@@ -6,8 +6,7 @@
 @using MudBlazor
 @inject ApplicationDbContext DbContext
 @inject ISnackbar Snackbar
-@inject NavigationManager NavManager
-@inject TabManager TabManager
+@inject IJSRuntime JS
 @rendermode InteractiveServer
 
 <PageTitle>Dashboard</PageTitle>
@@ -306,29 +305,24 @@ else
         }
     }
 
-    private void GoToKanbanMaster()
+    private async Task GoToKanbanMaster()
     {
-        TabManager.OpenTab("Kanban Master", Icons.Material.Filled.Build, typeof(Pages.Tools));
+        await JS.InvokeVoidAsync("openInNewTab", "/tools");
     }
 
-    private void GoToReleases()
+    private async Task GoToReleases()
     {
-        TabManager.OpenTab("Releases", Icons.Material.Filled.Assignment, typeof(Pages.Releases));
+        await JS.InvokeVoidAsync("openInNewTab", "/releases");
     }
 
-    private void GoToWorkOrders()
+    private async Task GoToWorkOrders()
     {
-        TabManager.OpenTab("Work Orders", Icons.Material.Filled.Engineering, typeof(Pages.WorkOrders));
+        await JS.InvokeVoidAsync("openInNewTab", "/workorders");
     }
 
-    private void GoToUncoveredReleases()
+    private async Task GoToUncoveredReleases()
     {
-        var parameters = new Dictionary<string, object>
-        {
-            ["InitialStatusFilter"] = "Uncovered"
-        };
-        TabManager.OpenTab("Releases (Uncovered)", Icons.Material.Filled.Assignment,
-            typeof(Pages.Releases), parameters, singleton: false);
+        await JS.InvokeVoidAsync("openInNewTab", "/releases?status=Uncovered");
     }
 
     private class LowStockItem

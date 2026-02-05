@@ -7,8 +7,7 @@
 @inject ApplicationDbContext DbContext
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
-@inject TabManager TabManager
-@inject IJSRuntime JSRuntime
+@inject IJSRuntime JS
 @rendermode InteractiveServer
 
 <PageTitle>Master Tool List</PageTitle>
@@ -223,17 +222,9 @@
             OpenDrillDown(args.Item);
     }
 
-    private void OpenDrillDown(Tool tool)
+    private async Task OpenDrillDown(Tool tool)
     {
-        var parameters = new Dictionary<string, object>
-        {
-            ["ToolId"] = tool.Id
-        };
-        TabManager.OpenTab($"Tool: {tool.ToolCode}",
-            Icons.Material.Filled.ZoomIn,
-            typeof(Pages.ToolDrillDown),
-            parameters,
-            singleton: false);
+        await JS.InvokeVoidAsync("openInNewTab", $"/tool/{tool.Id}");
     }
 
     private async Task OpenAddDialog()
@@ -327,6 +318,6 @@
 
     private async Task OpenBlueprint(int documentId)
     {
-        await JSRuntime.InvokeVoidAsync("open", $"/api/documents/{documentId}");
+        await JS.InvokeVoidAsync("open", $"/api/documents/{documentId}");
     }
 }

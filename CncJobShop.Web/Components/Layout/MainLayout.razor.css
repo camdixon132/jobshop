@@ -10,6 +10,13 @@ main {
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    min-height: 0;
+}
+
+.content-container {
+    flex: 1;
+    overflow-y: auto;
+    min-height: 0;
 }
 
 .sidebar {
@@ -39,6 +46,8 @@ main {
 @media (min-width: 641px) {
     .page {
         flex-direction: row;
+        height: 100vh;
+        overflow: hidden;
     }
 
     .sidebar {
@@ -46,10 +55,13 @@ main {
         height: 100vh;
         position: sticky;
         top: 0;
+        flex-shrink: 0;
     }
 
     main {
         height: 100vh;
+        flex: 1;
+        min-width: 0;
     }
 }
 
