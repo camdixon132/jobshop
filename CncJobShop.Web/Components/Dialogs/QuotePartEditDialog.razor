@@ -74,7 +74,7 @@
                                  ValueChanged="@((decimal? v) => OnLengthChanged(v))" />
             </MudItem>
 
-            @* Row 4: Steam Grooves, Extra Features *@
+            @* Row 4: Steam Grooves, Extra Features, Total Mat. Cost *@
             <MudItem xs="6" sm="3">
                 <MudSelect T="int?" @bind-Value="Part.SteamGrooveCount" Label="Steam Grooves"
                            Variant="Variant.Outlined">
@@ -89,22 +89,43 @@
                               Variant="Variant.Outlined"
                               HelperText="e.g., HT, MILL, CVD, GRIND" />
             </MudItem>
-
-            @* Row 5: Pricing *@
-            <MudItem xs="4" sm="2">
-                <MudNumericField T="int" Value="Part.Quantity" Label="Quantity"
-                                 Variant="Variant.Outlined" Min="1"
-                                 ValueChanged="@((int v) => OnQuantityChanged(v))" />
-            </MudItem>
-            <MudItem xs="4" sm="2">
-                <MudNumericField T="decimal" @bind-Value="Part.UnitPrice" Label="Unit Price"
-                                 Variant="Variant.Outlined" Format="F2"
-                                 Adornment="Adornment.Start" AdornmentText="$" />
-            </MudItem>
-            <MudItem xs="4" sm="2">
+            <MudItem xs="6" sm="3">
                 <MudNumericField T="decimal?" Value="Part.TotalMaterialCost" Label="Total Mat. Cost"
                                  Variant="Variant.Outlined" Format="F2" ReadOnly="true"
                                  Adornment="Adornment.Start" AdornmentText="$" />
+            </MudItem>
+
+            @* Row 5: Pricing - Multiple Price Breaks (left side only) *@
+            <MudItem xs="12" sm="6">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+                    <MudText Typo="Typo.subtitle2">Price Breaks</MudText>
+                    <MudSpacer />
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.Add"
+                               OnClick="AddPriceBreak">
+                        Add Price Break
+                    </MudButton>
+                </MudStack>
+                @for (int i = 0; i < Part.QuotePriceBreaks.Count; i++)
+                {
+                    var index = i;
+                    <MudStack Row="true" Spacing="2" Class="mb-2" AlignItems="AlignItems.Center">
+                        <MudNumericField T="int" Value="Part.QuotePriceBreaks[index].Quantity"
+                                         Label="Quantity" Variant="Variant.Outlined" Min="1"
+                                         Style="width: 100px;"
+                                         ValueChanged="@((int v) => OnPriceBreakQuantityChanged(index, v))" />
+                        <MudNumericField T="decimal" Value="Part.QuotePriceBreaks[index].Price"
+                                         Label="Unit Price" Variant="Variant.Outlined" Format="F2"
+                                         Style="width: 120px;"
+                                         Adornment="Adornment.Start" AdornmentText="$"
+                                         ValueChanged="@((decimal v) => OnPriceBreakPriceChanged(index, v))" />
+                        @if (Part.QuotePriceBreaks.Count > 1)
+                        {
+                            <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error"
+                                           Size="Size.Small" OnClick="@(() => RemovePriceBreak(index))" />
+                        }
+                    </MudStack>
+                }
             </MudItem>
 
             @* Row 6: Files *@
@@ -428,6 +449,55 @@
     {
         Part.Quantity = value;
         _ = LoadSimilarTools(); // Reload similar tools to update matching price breaks
+    }
+
+    private void AddPriceBreak()
+    {
+        // Default to next common quantity tier
+        var lastQty = Part.QuotePriceBreaks.LastOrDefault()?.Quantity ?? 1;
+        var nextQty = lastQty switch
+        {
+            1 => 4,
+            < 10 => lastQty + 4,
+            _ => lastQty + 10
+        };
+        Part.QuotePriceBreaks.Add(new PriceBreakInfo { Quantity = nextQty, Price = 0 });
+        SyncFirstPriceBreak();
+        StateHasChanged();
+    }
+
+    private void RemovePriceBreak(int index)
+    {
+        if (Part.QuotePriceBreaks.Count > 1)
+        {
+            Part.QuotePriceBreaks.RemoveAt(index);
+            SyncFirstPriceBreak();
+            StateHasChanged();
+        }
+    }
+
+    private void OnPriceBreakQuantityChanged(int index, int value)
+    {
+        Part.QuotePriceBreaks[index].Quantity = value;
+        SyncFirstPriceBreak();
+        _ = LoadSimilarTools();
+    }
+
+    private void OnPriceBreakPriceChanged(int index, decimal value)
+    {
+        Part.QuotePriceBreaks[index].Price = value;
+        SyncFirstPriceBreak();
+    }
+
+    private void SyncFirstPriceBreak()
+    {
+        // Keep the legacy Quantity/UnitPrice fields in sync with first price break
+        if (Part.QuotePriceBreaks.Count > 0)
+        {
+            var first = Part.QuotePriceBreaks[0];
+            Part.Quantity = first.Quantity;
+            Part.UnitPrice = first.Price;
+        }
     }
 
     private void RecalculateMaterialCost()

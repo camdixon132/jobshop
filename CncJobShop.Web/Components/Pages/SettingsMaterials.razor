@@ -1,0 +1,498 @@
+@page "/settings/materials"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@using CncJobShop.Web.Components.Dialogs
+@using CncJobShop.Web.Services
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+@rendermode InteractiveServer
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudIconButton Icon="@Icons.Material.Filled.ArrowBack"
+                   OnClick="@(() => Navigation.NavigateTo("/settings"))"
+                   Size="Size.Large" />
+    <MudText Typo="Typo.h4">Materials</MudText>
+</MudStack>
+
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-3">
+        <MudText Typo="Typo.h6">Material Types</MudText>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="AddMaterialType">
+            Add Material
+        </MudButton>
+    </MudStack>
+
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Define material types and their costs per pound. These values are used to calculate stock cost and heat treat cost for master tools.
+    </MudText>
+
+    @if (loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else if (materials.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info">No material types defined. Add one to get started.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true">
+            <thead>
+                <tr>
+                    <th>Material</th>
+                    <th>Stock Cost ($/lb)</th>
+                    <th>Heat Treat Cost ($/lb)</th>
+                    <th>Tools Using</th>
+                    <th style="width: 120px">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var mat in materials.OrderBy(m => m.Name))
+                {
+                    <tr>
+                        <td><strong>@mat.Name</strong></td>
+                        <td>@($"${mat.StockCostPerLb:F2}")</td>
+                        <td>@($"${mat.HeatTreatCostPerLb:F2}")</td>
+                        <td>
+                            @{
+                                var count = toolCounts.GetValueOrDefault(mat.Name, 0);
+                            }
+                            @if (count > 0)
+                            {
+                                <MudChip T="string" Size="Size.Small" Color="Color.Info">@count tools</MudChip>
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+                            }
+                        </td>
+                        <td>
+                            <MudStack Row="true" Spacing="1">
+                                <MudTooltip Text="Edit">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                                                   Size="Size.Small"
+                                                   Color="Color.Primary"
+                                                   OnClick="@(() => EditMaterialType(mat))" />
+                                </MudTooltip>
+                                <MudTooltip Text="Delete">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                                   Size="Size.Small"
+                                                   Color="Color.Error"
+                                                   OnClick="@(() => DeleteMaterialType(mat))" />
+                                </MudTooltip>
+                            </MudStack>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+</MudPaper>
+
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-3">
+        <MudText Typo="Typo.h6">Stock Standards</MudText>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="AddStockStandard">
+            Add Standard
+        </MudButton>
+    </MudStack>
+
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Define stock calculation presets (OD rounding rules and length offsets). Assign die types to standards to control how stock dimensions are calculated.
+    </MudText>
+
+    @if (stockStandards.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info">No stock standards defined. They will be created on first database migration.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true" Class="mb-4">
+            <thead>
+                <tr>
+                    <th>Standard Name</th>
+                    <th>OD Rounding</th>
+                    <th>Length Rounding</th>
+                    <th>Length Offset</th>
+                    <th>Die Types</th>
+                    <th style="width: 100px">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var std in stockStandards.OrderBy(s => s.Name))
+                {
+                    <tr>
+                        <td>
+                            <strong>@std.Name</strong>
+                            @if (std.IsSystem)
+                            {
+                                <MudChip T="string" Size="Size.Small" Color="Color.Default" Class="ml-2">System</MudChip>
+                            }
+                        </td>
+                        <td>
+                            <MudText Typo="Typo.body2">
+                                <strong>@std.OdRoundingDirection</strong> to 1/@(1m/std.OdRoundingAboveIncrement)" (≥@std.OdRoundingThreshold")
+                                or 1/@(1m/std.OdRoundingBelowIncrement)" (&lt;@std.OdRoundingThreshold")
+                            </MudText>
+                        </td>
+                        <td>
+                            <MudText Typo="Typo.body2">
+                                <strong>@std.LengthRoundingDirection</strong> to 1/@(1m/std.LengthRoundingIncrement)"
+                            </MudText>
+                        </td>
+                        <td>+@std.LengthOffset"</td>
+                        <td>
+                            @if (std.DieTypeMappings.Any())
+                            {
+                                <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
+                                    @foreach (var mapping in std.DieTypeMappings.OrderBy(m => m.DieTypeName))
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Color="Color.Info"
+                                                 OnClose="@(() => RemoveDieTypeMapping(mapping))">
+                                            @mapping.DieTypeName
+                                        </MudChip>
+                                    }
+                                </MudStack>
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+                            }
+                        </td>
+                        <td>
+                            <MudStack Row="true" Spacing="1">
+                                <MudTooltip Text="Edit">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                                                   Size="Size.Small"
+                                                   Color="Color.Primary"
+                                                   OnClick="@(() => EditStockStandard(std))" />
+                                </MudTooltip>
+                                @if (!std.IsSystem)
+                                {
+                                    <MudTooltip Text="Delete">
+                                        <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                                       Size="Size.Small"
+                                                       Color="Color.Error"
+                                                       OnClick="@(() => DeleteStockStandard(std))" />
+                                    </MudTooltip>
+                                }
+                            </MudStack>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+
+        <MudDivider Class="my-4" />
+
+        <MudText Typo="Typo.subtitle1" Class="mb-2">Add Die Type Mapping</MudText>
+        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
+            <MudTextField T="string" @bind-Value="newDieTypeName" Label="Die Type Name"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 200px;" />
+            <MudSelect T="int?" @bind-Value="selectedStandardId" Label="Assign to Standard"
+                       Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 250px;">
+                @foreach (var std in stockStandards.OrderBy(s => s.Name))
+                {
+                    <MudSelectItem Value="@((int?)std.Id)">@std.Name</MudSelectItem>
+                }
+            </MudSelect>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                       Disabled="@(string.IsNullOrWhiteSpace(newDieTypeName) || !selectedStandardId.HasValue)"
+                       OnClick="AddDieTypeMapping">
+                Add Mapping
+            </MudButton>
+        </MudStack>
+    }
+</MudPaper>
+
+@code {
+    private List<MaterialType> materials = new();
+    private Dictionary<string, int> toolCounts = new();
+    private List<StockStandard> stockStandards = new();
+    private bool loading = true;
+
+    private string newDieTypeName = "";
+    private int? selectedStandardId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task LoadData()
+    {
+        loading = true;
+        try
+        {
+            materials = await DbContext.MaterialTypes.ToListAsync();
+
+            toolCounts = await DbContext.Tools
+                .GroupBy(t => t.MaterialType)
+                .Select(g => new { Material = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Material, x => x.Count);
+
+            stockStandards = await DbContext.StockStandards
+                .Include(s => s.DieTypeMappings)
+                .OrderBy(s => s.Name)
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading settings: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task AddMaterialType()
+    {
+        var mat = new MaterialType();
+        var parameters = new DialogParameters { ["Material"] = mat };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = await DialogService.ShowAsync<MaterialTypeDialog>("Add Material Type", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is MaterialType newMat)
+        {
+            try
+            {
+                DbContext.MaterialTypes.Add(newMat);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Material type '{newMat.Name}' added!", Severity.Success);
+                await LoadData();
+            }
+            catch (DbUpdateException)
+            {
+                Snackbar.Add($"A material type named '{newMat.Name}' already exists.", Severity.Error);
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error adding material type: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task EditMaterialType(MaterialType mat)
+    {
+        var parameters = new DialogParameters { ["Material"] = mat };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = await DialogService.ShowAsync<MaterialTypeDialog>("Edit Material Type", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled)
+        {
+            try
+            {
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Material type '{mat.Name}' updated!", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error updating material type: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task DeleteMaterialType(MaterialType mat)
+    {
+        var count = toolCounts.GetValueOrDefault(mat.Name, 0);
+        string message = count > 0
+            ? $"'{mat.Name}' is used by {count} tool(s). Deleting it will not remove the material type from those tools, but their cost calculations will show as unknown. Continue?"
+            : $"Delete material type '{mat.Name}'?";
+
+        bool? confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            message,
+            yesText: "Delete",
+            cancelText: "Cancel");
+
+        if (confirm == true)
+        {
+            try
+            {
+                DbContext.MaterialTypes.Remove(mat);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Material type '{mat.Name}' deleted!", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error deleting material type: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task AddStockStandard()
+    {
+        var standard = new StockStandard
+        {
+            OdRoundingThreshold = 3.0m,
+            OdRoundingAboveIncrement = 0.25m,
+            OdRoundingBelowIncrement = 0.125m,
+            OdRoundingDirection = "Up",
+            LengthRoundingIncrement = 0.125m,
+            LengthRoundingDirection = "Nearest",
+            LengthOffset = 0.25m
+        };
+        var parameters = new DialogParameters { ["Standard"] = standard, ["IsNew"] = true };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = await DialogService.ShowAsync<StockStandardDialog>("Add Stock Standard", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is StockStandard newStandard)
+        {
+            try
+            {
+                DbContext.StockStandards.Add(newStandard);
+                await DbContext.SaveChangesAsync();
+                await StockCalculationCache.ReloadAsync(DbContext);
+                Snackbar.Add($"Stock standard '{newStandard.Name}' added!", Severity.Success);
+                await LoadData();
+            }
+            catch (DbUpdateException)
+            {
+                Snackbar.Add($"A stock standard named '{newStandard.Name}' already exists.", Severity.Error);
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error adding stock standard: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task EditStockStandard(StockStandard standard)
+    {
+        var parameters = new DialogParameters { ["Standard"] = standard, ["IsNew"] = false };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = await DialogService.ShowAsync<StockStandardDialog>("Edit Stock Standard", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled)
+        {
+            try
+            {
+                await DbContext.SaveChangesAsync();
+                await StockCalculationCache.ReloadAsync(DbContext);
+                Snackbar.Add($"Stock standard '{standard.Name}' updated!", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error updating stock standard: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task DeleteStockStandard(StockStandard standard)
+    {
+        if (standard.IsSystem)
+        {
+            Snackbar.Add("System standards cannot be deleted.", Severity.Warning);
+            return;
+        }
+
+        var mappingCount = standard.DieTypeMappings.Count;
+        string message = mappingCount > 0
+            ? $"'{standard.Name}' has {mappingCount} die type mapping(s). These will also be deleted. Continue?"
+            : $"Delete stock standard '{standard.Name}'?";
+
+        bool? confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            message,
+            yesText: "Delete",
+            cancelText: "Cancel");
+
+        if (confirm == true)
+        {
+            try
+            {
+                DbContext.StockStandards.Remove(standard);
+                await DbContext.SaveChangesAsync();
+                await StockCalculationCache.ReloadAsync(DbContext);
+                Snackbar.Add($"Stock standard '{standard.Name}' deleted!", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error deleting stock standard: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task AddDieTypeMapping()
+    {
+        if (string.IsNullOrWhiteSpace(newDieTypeName) || !selectedStandardId.HasValue)
+            return;
+
+        var existingMapping = await DbContext.DieTypeMappings
+            .FirstOrDefaultAsync(m => m.DieTypeName.ToLower() == newDieTypeName.Trim().ToLower());
+
+        if (existingMapping != null)
+        {
+            Snackbar.Add($"Die type '{newDieTypeName}' is already mapped to a standard.", Severity.Warning);
+            return;
+        }
+
+        var mapping = new DieTypeMapping
+        {
+            DieTypeName = newDieTypeName.Trim(),
+            StockStandardId = selectedStandardId.Value
+        };
+
+        try
+        {
+            DbContext.DieTypeMappings.Add(mapping);
+            await DbContext.SaveChangesAsync();
+            await StockCalculationCache.ReloadAsync(DbContext);
+            Snackbar.Add($"Die type '{newDieTypeName}' mapped successfully!", Severity.Success);
+            newDieTypeName = "";
+            await LoadData();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error adding mapping: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task RemoveDieTypeMapping(DieTypeMapping mapping)
+    {
+        bool? confirm = await DialogService.ShowMessageBox(
+            "Remove Mapping",
+            $"Remove die type '{mapping.DieTypeName}' from this standard?",
+            yesText: "Remove",
+            cancelText: "Cancel");
+
+        if (confirm == true)
+        {
+            try
+            {
+                DbContext.DieTypeMappings.Remove(mapping);
+                await DbContext.SaveChangesAsync();
+                await StockCalculationCache.ReloadAsync(DbContext);
+                Snackbar.Add($"Die type '{mapping.DieTypeName}' removed.", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error removing mapping: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+}

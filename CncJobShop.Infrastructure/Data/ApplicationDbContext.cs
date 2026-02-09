@@ -32,10 +32,12 @@ namespace CncJobShop.Infrastructure.Data
         public DbSet<OutboundPurchaseOrderLine> OutboundPurchaseOrderLines { get; set; } = null!;
         public DbSet<Quote> Quotes { get; set; } = null!;
         public DbSet<QuoteLineItem> QuoteLineItems { get; set; } = null!;
+        public DbSet<QuoteLineItemPriceBreak> QuoteLineItemPriceBreaks { get; set; } = null!;
         public DbSet<PdfTemplate> PdfTemplates { get; set; } = null!;
         public DbSet<Customer> Customers { get; set; } = null!;
         public DbSet<StockStandard> StockStandards { get; set; } = null!;
         public DbSet<DieTypeMapping> DieTypeMappings { get; set; } = null!;
+        public DbSet<User> Users { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -346,6 +348,13 @@ namespace CncJobShop.Infrastructure.Data
                     .WithMany(s => s.DieTypeMappings)
                     .HasForeignKey(d => d.StockStandardId)
                     .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            // Configure User entity
+            modelBuilder.Entity<User>(entity =>
+            {
+                entity.HasIndex(u => u.Email).IsUnique();
+                entity.HasIndex(u => u.IsActive);
             });
 
             // Seed Stock Standards with current hardcoded values

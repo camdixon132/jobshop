@@ -344,17 +344,33 @@ namespace CncJobShop.Web.Services
 
         /// <summary>
         /// Builds the description string in the format:
-        /// "[DieType] - Supply [Material] material - Machine & Heat Treat complete per print Rev [Revision]"
+        /// "[Type] - Supply [Material] Material - Machine & Heat Treat complete w/[SteamGrooves] Steam Grooves per print - Rev [Revision]"
+        /// Steam grooves are only shown for Bottle Die and Bell Die types.
         /// </summary>
-        public static string BuildDescription(string? dieType, string? material, string? revision)
+        public static string BuildDescription(string? type, string? material, string? dieType, int? steamGrooveCount, string? revision)
         {
             var parts = new List<string>();
 
-            if (!string.IsNullOrEmpty(dieType))
-                parts.Add(dieType);
+            if (!string.IsNullOrEmpty(type))
+                parts.Add(type);
 
-            parts.Add($"Supply {material ?? "H13"} material");
-            parts.Add("Machine & Heat Treat complete per print");
+            parts.Add($"Supply {material ?? "H13"} Material");
+
+            // Build the "Machine & Heat Treat complete" part with optional steam grooves
+            var machineHeatTreat = "Machine & Heat Treat complete";
+
+            // Only add steam grooves for Bottle Die and Bell Die
+            var isBottleOrBellDie = !string.IsNullOrEmpty(dieType) &&
+                (dieType.Contains("Bottle", StringComparison.OrdinalIgnoreCase) ||
+                 dieType.Contains("Bell", StringComparison.OrdinalIgnoreCase));
+
+            if (isBottleOrBellDie && steamGrooveCount.HasValue && steamGrooveCount.Value > 0)
+            {
+                machineHeatTreat += $" w/{steamGrooveCount.Value} Steam Grooves";
+            }
+
+            machineHeatTreat += " per print";
+            parts.Add(machineHeatTreat);
 
             if (!string.IsNullOrEmpty(revision))
                 parts.Add($"Rev {revision}");

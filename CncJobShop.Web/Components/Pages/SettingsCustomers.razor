@@ -1,0 +1,198 @@
+@page "/settings/customers"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@using CncJobShop.Web.Components.Dialogs
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+@rendermode InteractiveServer
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudIconButton Icon="@Icons.Material.Filled.ArrowBack"
+                   OnClick="@(() => Navigation.NavigateTo("/settings"))"
+                   Size="Size.Large" />
+    <MudText Typo="Typo.h4">Customers</MudText>
+</MudStack>
+
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-3">
+        <MudText Typo="Typo.h6">Customer List</MudText>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="AddCustomer">
+            Add Customer
+        </MudButton>
+    </MudStack>
+
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Manage customer information for quotes and orders. Default payment terms can be set per customer.
+    </MudText>
+
+    @if (loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else if (customers.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info">No customers defined. Add one to get started.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true">
+            <thead>
+                <tr>
+                    <th>Customer Name</th>
+                    <th>Contact</th>
+                    <th>Phone</th>
+                    <th>City, State</th>
+                    <th>Payment Terms</th>
+                    <th style="width: 120px">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var customer in customers.OrderBy(c => c.Name))
+                {
+                    <tr>
+                        <td><strong>@customer.Name</strong></td>
+                        <td>@(customer.ContactName ?? "—")</td>
+                        <td>@(customer.Phone ?? "—")</td>
+                        <td>
+                            @if (!string.IsNullOrEmpty(customer.City) || !string.IsNullOrEmpty(customer.State))
+                            {
+                                @($"{customer.City}, {customer.State}")
+                            }
+                            else
+                            {
+                                <span>—</span>
+                            }
+                        </td>
+                        <td>@(customer.DefaultPaymentTerms ?? "—")</td>
+                        <td>
+                            <MudStack Row="true" Spacing="1">
+                                <MudTooltip Text="Edit">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                                                   Size="Size.Small"
+                                                   Color="Color.Primary"
+                                                   OnClick="@(() => EditCustomer(customer))" />
+                                </MudTooltip>
+                                <MudTooltip Text="Delete">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                                   Size="Size.Small"
+                                                   Color="Color.Error"
+                                                   OnClick="@(() => DeleteCustomer(customer))" />
+                                </MudTooltip>
+                            </MudStack>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+</MudPaper>
+
+@code {
+    private List<Customer> customers = new();
+    private bool loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task LoadData()
+    {
+        loading = true;
+        try
+        {
+            customers = await DbContext.Customers.ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading customers: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task AddCustomer()
+    {
+        var customer = new Customer();
+        var parameters = new DialogParameters { ["Customer"] = customer };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = await DialogService.ShowAsync<CustomerDialog>("Add Customer", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is Customer newCustomer)
+        {
+            try
+            {
+                DbContext.Customers.Add(newCustomer);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Customer '{newCustomer.Name}' added!", Severity.Success);
+                await LoadData();
+            }
+            catch (DbUpdateException)
+            {
+                Snackbar.Add($"A customer named '{newCustomer.Name}' already exists.", Severity.Error);
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error adding customer: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task EditCustomer(Customer customer)
+    {
+        var parameters = new DialogParameters { ["Customer"] = customer };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = await DialogService.ShowAsync<CustomerDialog>("Edit Customer", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled)
+        {
+            try
+            {
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Customer '{customer.Name}' updated!", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error updating customer: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task DeleteCustomer(Customer customer)
+    {
+        bool? confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            $"Delete customer '{customer.Name}'?",
+            yesText: "Delete",
+            cancelText: "Cancel");
+
+        if (confirm == true)
+        {
+            try
+            {
+                DbContext.Customers.Remove(customer);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Customer '{customer.Name}' deleted!", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error deleting customer: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+}

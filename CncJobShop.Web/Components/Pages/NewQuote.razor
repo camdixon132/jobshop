@@ -13,6 +13,7 @@
 @inject IConfiguration Configuration
 @inject IDialogService DialogService
 @inject IJSRuntime JS
+@inject UserStateService UserState
 @rendermode InteractiveServer
 
 <PageTitle>New Quote</PageTitle>
@@ -198,8 +199,7 @@
                         <th style="width: 90px">Finish Len mm</th>
                         <th style="width: 70px">Steam Grv</th>
                         <th style="width: 140px">Extra Features</th>
-                        <th style="width: 50px">Qty</th>
-                        <th style="width: 90px">Unit Price</th>
+                        <th colspan="2" style="width: 240px">Price Breaks</th>
                         <th style="width: 110px">Total Mat. Cost</th>
                         <th style="width: 90px">Files</th>
                     </tr>
@@ -303,18 +303,21 @@
                                               Placeholder="HT, MILL, CVD..."
                                               Disabled="@(phase == Phase.Committing)" />
                             </td>
-                            <td @onclick:stopPropagation="true">
-                                <MudNumericField T="int" @bind-Value="part.Quantity"
-                                                 Variant="Variant.Text" Margin="Margin.Dense"
-                                                 Min="1"
-                                                 Style="max-width: 50px;"
-                                                 Disabled="@(phase == Phase.Committing)" />
-                            </td>
-                            <td @onclick:stopPropagation="true">
-                                <MudNumericField T="decimal" @bind-Value="part.UnitPrice"
-                                                 Variant="Variant.Text" Margin="Margin.Dense"
-                                                 Format="C2" Adornment="Adornment.Start" AdornmentText="$"
-                                                 Disabled="@(phase == Phase.Committing)" />
+                            <td @onclick:stopPropagation="true" colspan="2">
+                                <MudStack Row="true" Spacing="1" AlignItems="AlignItems.Center">
+                                    @foreach (var pb in part.QuotePriceBreaks.Take(3))
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">
+                                            @pb.Quantity pc: $@pb.Price.ToString("F2")
+                                        </MudChip>
+                                    }
+                                    @if (part.QuotePriceBreaks.Count > 3)
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Color="Color.Secondary" Variant="Variant.Text">
+                                            +@(part.QuotePriceBreaks.Count - 3) more
+                                        </MudChip>
+                                    }
+                                </MudStack>
                             </td>
                             <td>
                                 @if (part.TotalMaterialCost.HasValue)
@@ -465,6 +468,12 @@
         {
             stockCostPerLb = h13.StockCostPerLb;
             heatTreatCostPerLb = h13.HeatTreatCostPerLb;
+        }
+
+        // Autofill QuotedBy from current user
+        if (UserState.IsAuthenticated && UserState.CurrentUser != null)
+        {
+            quotedBy = UserState.CurrentUser.DisplayName;
         }
     }
 
@@ -659,20 +668,21 @@
             commitCreated = result.Created;
             commitUpdated = result.Updated;
             commitErrors = result.Errors;
-            createdQuoteNumber = quoteNumber;
+            createdQuoteNumber = result.QuoteNumber; // Use the actual quote number (may have -R2 suffix)
             logMessages.AddRange(service.Log);
 
             if (commitErrors.Count == 0)
-                Snackbar.Add($"Quote #{quoteNumber} created with {commitCreated + commitUpdated} parts!", Severity.Success);
+                Snackbar.Add($"Quote #{createdQuoteNumber} created with {commitCreated + commitUpdated} parts!", Severity.Success);
             else
-                Snackbar.Add($"Quote created with {commitErrors.Count} errors.", Severity.Warning);
+                Snackbar.Add($"Quote #{createdQuoteNumber} created with {commitErrors.Count} errors.", Severity.Warning);
 
             phase = Phase.Done;
         }
         catch (Exception ex)
         {
-            Snackbar.Add($"Commit failed: {ex.Message}", Severity.Error);
-            logMessages.Add($"ERROR: {ex.Message}");
+            var message = ex.InnerException?.Message ?? ex.Message;
+            Snackbar.Add($"Commit failed: {message}", Severity.Error);
+            logMessages.Add($"ERROR: {message}");
             phase = Phase.Preview;
         }
 

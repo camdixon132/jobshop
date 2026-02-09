@@ -24,6 +24,10 @@ builder.Services.AddMudServices();
 // Add TabManager
 builder.Services.AddScoped<TabManager>();
 
+// Add authentication services
+builder.Services.AddScoped<AuthService>();
+builder.Services.AddScoped<UserStateService>();
+
 var app = builder.Build();
 
 // Handle --import command line argument
@@ -282,7 +286,8 @@ app.MapGet("/api/quotes/{id:int}/pdf", async (int id, ApplicationDbContext db, I
     var quote = await db.Quotes
         .Include(q => q.LineItems)
             .ThenInclude(li => li.Tool)
-                .ThenInclude(t => t.PriceBreaks)
+        .Include(q => q.LineItems)
+            .ThenInclude(li => li.PriceBreaks)
         .FirstOrDefaultAsync(q => q.Id == id);
 
     if (quote == null)
@@ -293,39 +298,42 @@ app.MapGet("/api/quotes/{id:int}/pdf", async (int id, ApplicationDbContext db, I
     {
         var tool = li.Tool;
         var description = QuotePdfService.BuildDescription(
-            tool?.DieType,
+            tool?.Type,
             tool?.MaterialType,
+            tool?.DieType,
+            tool?.SteamGrooveCount,
             tool?.Revision);
 
         var priceTiers = new List<QuotePdfPriceTier>();
 
-        // First tier: the line item's qty/price
-        priceTiers.Add(new QuotePdfPriceTier
+        // Use the line item's price breaks (specific to this quote)
+        if (li.PriceBreaks != null && li.PriceBreaks.Any())
         {
-            QuantityDisplay = li.Quantity.ToString(),
-            Quantity = li.Quantity,
-            UnitPrice = li.UnitPrice,
-            ExtendedPrice = li.Quantity * li.UnitPrice,
-            IsFirstTier = true
-        });
-
-        // Additional tiers from tool's price breaks
-        if (tool?.PriceBreaks != null)
-        {
-            foreach (var pb in tool.PriceBreaks.OrderBy(p => p.Quantity))
+            var orderedBreaks = li.PriceBreaks.OrderBy(pb => pb.Quantity).ToList();
+            for (int i = 0; i < orderedBreaks.Count; i++)
             {
-                // Format qty display as range (e.g., "4 - 8")
-                var qtyDisplay = $"{pb.Quantity}+";
-
+                var pb = orderedBreaks[i];
                 priceTiers.Add(new QuotePdfPriceTier
                 {
-                    QuantityDisplay = qtyDisplay,
+                    QuantityDisplay = pb.Quantity.ToString(),
                     Quantity = pb.Quantity,
-                    UnitPrice = pb.Price,
-                    ExtendedPrice = null,
-                    IsFirstTier = false
+                    UnitPrice = pb.UnitPrice,
+                    ExtendedPrice = pb.Quantity * pb.UnitPrice,
+                    IsFirstTier = i == 0
                 });
             }
+        }
+        else
+        {
+            // Fallback to legacy single qty/price on line item (for older quotes)
+            priceTiers.Add(new QuotePdfPriceTier
+            {
+                QuantityDisplay = li.Quantity.ToString(),
+                Quantity = li.Quantity,
+                UnitPrice = li.UnitPrice,
+                ExtendedPrice = li.Quantity * li.UnitPrice,
+                IsFirstTier = true
+            });
         }
 
         return new QuotePdfToolGroup

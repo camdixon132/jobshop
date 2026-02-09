@@ -1,0 +1,148 @@
+@page "/login"
+@using CncJobShop.Web.Services
+@using MudBlazor
+@inject AuthService AuthService
+@inject UserStateService UserState
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+<MudContainer MaxWidth="MaxWidth.Small" Class="mt-8">
+    <MudCard Elevation="4">
+        <MudCardHeader>
+            <CardHeaderContent>
+                <MudText Typo="Typo.h4" Align="Align.Center">
+                    <MudIcon Icon="@Icons.Material.Filled.Lock" Class="mr-2" Style="vertical-align: middle;" />
+                    Login
+                </MudText>
+            </CardHeaderContent>
+        </MudCardHeader>
+        <MudCardContent>
+            <MudForm @ref="form" @bind-IsValid="isValid">
+                <MudTextField T="string" @bind-Value="email" Label="Email"
+                              Variant="Variant.Outlined"
+                              InputType="InputType.Email"
+                              Required="true"
+                              RequiredError="Email is required"
+                              Immediate="true"
+                              Class="mb-4"
+                              Disabled="@isLoading" />
+
+                <MudTextField T="string" @bind-Value="password" Label="Password"
+                              Variant="Variant.Outlined"
+                              InputType="@(showPassword ? InputType.Text : InputType.Password)"
+                              Required="true"
+                              RequiredError="Password is required"
+                              Immediate="true"
+                              Adornment="Adornment.End"
+                              AdornmentIcon="@(showPassword ? Icons.Material.Filled.Visibility : Icons.Material.Filled.VisibilityOff)"
+                              OnAdornmentClick="@(() => showPassword = !showPassword)"
+                              Disabled="@isLoading"
+                              OnKeyDown="@OnKeyDown" />
+            </MudForm>
+
+            @if (!string.IsNullOrEmpty(errorMessage))
+            {
+                <MudAlert Severity="Severity.Error" Class="mt-4">@errorMessage</MudAlert>
+            }
+        </MudCardContent>
+        <MudCardActions Class="pa-4">
+            <MudSpacer />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                       OnClick="HandleLogin"
+                       Disabled="@(!isValid || isLoading)"
+                       Size="Size.Large">
+                @if (isLoading)
+                {
+                    <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                    <span>Logging in...</span>
+                }
+                else
+                {
+                    <MudIcon Icon="@Icons.Material.Filled.Login" Class="mr-2" />
+                    <span>Login</span>
+                }
+            </MudButton>
+        </MudCardActions>
+    </MudCard>
+</MudContainer>
+
+@code {
+    private MudForm form = null!;
+    private string email = "";
+    private string password = "";
+    private bool showPassword = false;
+    private bool isValid = false;
+    private bool isLoading = false;
+    private string? errorMessage;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            // If already logged in via UserState, redirect to dashboard
+            if (UserState.IsAuthenticated)
+            {
+                Navigation.NavigateTo("/");
+                return;
+            }
+
+            // Try to restore session from storage
+            try
+            {
+                var user = await AuthService.GetCurrentUserAsync();
+                if (user != null)
+                {
+                    UserState.SetUser(user);
+                    Navigation.NavigateTo("/");
+                }
+            }
+            catch
+            {
+                // Session storage may not be available yet
+            }
+        }
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && isValid && !isLoading)
+        {
+            await HandleLogin();
+        }
+    }
+
+    private async Task HandleLogin()
+    {
+        if (!isValid || isLoading) return;
+
+        isLoading = true;
+        errorMessage = null;
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            var (success, message, user) = await AuthService.LoginAsync(email, password);
+
+            if (success && user != null)
+            {
+                UserState.SetUser(user);
+                Snackbar.Add($"Welcome, {user.FullName}!", Severity.Success);
+                Navigation.NavigateTo("/");
+            }
+            else
+            {
+                errorMessage = message;
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"An error occurred: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+}

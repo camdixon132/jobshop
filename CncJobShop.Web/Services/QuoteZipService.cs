@@ -185,8 +185,9 @@ namespace CncJobShop.Web.Services
 
         /// <summary>
         /// Commit selected parts to the database, creating a Quote record, Tool records, and copying files.
+        /// Returns (QuoteId, QuoteNumber, Created, Updated, Errors)
         /// </summary>
-        public async Task<(int QuoteId, int Created, int Updated, List<string> Errors)>
+        public async Task<(int QuoteId, string QuoteNumber, int Created, int Updated, List<string> Errors)>
             CommitParts(List<QuotePartExtraction> parts, string tempFolder, string documentsBasePath,
                 bool isKanban, string? quoteNumber, string? quotedBy, string? gknDrawingNumber,
                 string? attentionTo = null, string? reference = null,
@@ -200,13 +201,36 @@ namespace CncJobShop.Web.Services
             if (includedParts.Count == 0)
             {
                 errors.Add("No parts selected for commit.");
-                return (0, 0, 0, errors);
+                return (0, "", 0, 0, errors);
+            }
+
+            // Generate unique quote number if the provided one already exists
+            var baseQuoteNumber = quoteNumber ?? $"Q-{DateTime.Now:yyyyMMdd-HHmmss}";
+            var finalQuoteNumber = baseQuoteNumber;
+
+            // Check if quote number already exists and generate a unique revision
+            var existingQuote = await _db.Quotes.FirstOrDefaultAsync(q => q.QuoteNumber == finalQuoteNumber);
+            if (existingQuote != null)
+            {
+                // Find all quotes that start with this base number to determine next revision
+                var relatedQuotes = await _db.Quotes
+                    .Where(q => q.QuoteNumber.StartsWith(baseQuoteNumber))
+                    .Select(q => q.QuoteNumber)
+                    .ToListAsync();
+
+                int revision = 2;
+                while (relatedQuotes.Contains($"{baseQuoteNumber}-R{revision}"))
+                {
+                    revision++;
+                }
+                finalQuoteNumber = $"{baseQuoteNumber}-R{revision}";
+                _log.Add($"Quote number '{baseQuoteNumber}' already exists. Using '{finalQuoteNumber}' instead.");
             }
 
             // Create Quote record
             var quote = new Quote
             {
-                QuoteNumber = quoteNumber ?? $"Q-{DateTime.Now:yyyyMMdd-HHmmss}",
+                QuoteNumber = finalQuoteNumber,
                 QuoteDate = DateTime.UtcNow,
                 QuotedBy = quotedBy,
                 GknDrawingNumber = gknDrawingNumber ?? includedParts.FirstOrDefault()?.GknDrawingNumber,
@@ -230,15 +254,20 @@ namespace CncJobShop.Web.Services
                 {
                     Tool tool;
 
-                    if (part.ExistsInDatabase && part.ExistingToolId.HasValue)
-                    {
-                        // Update existing tool (include PriceBreaks for updating)
-                        tool = await _db.Tools
-                            .Include(t => t.PriceBreaks)
-                            .FirstOrDefaultAsync(t => t.Id == part.ExistingToolId.Value)
-                            ?? throw new InvalidOperationException($"Tool ID {part.ExistingToolId} not found.");
+                    // Normalize the tool code
+                    var normalizedToolCode = part.ToolCode.Trim().ToUpperInvariant();
 
-                        // Update quote fields
+                    // Always do a fresh lookup by ToolCode to handle tools that may have been
+                    // created since extraction or weren't matched during extraction
+                    var existingTool = await _db.Tools
+                        .FirstOrDefaultAsync(t => t.ToolCode.Trim().ToUpper() == normalizedToolCode);
+
+                    _log.Add($"Processing {normalizedToolCode}: {(existingTool != null ? $"Found existing tool ID {existingTool.Id}" : "Creating new tool")}");
+
+                    if (existingTool != null)
+                    {
+                        // Use existing tool - update quote fields
+                        tool = existingTool;
                         tool.QuoteNumber = quote.QuoteNumber;
                         tool.QuoteDate = quote.QuoteDate;
                         tool.QuotedBy = quotedBy;
@@ -262,7 +291,7 @@ namespace CncJobShop.Web.Services
                     }
                     else
                     {
-                        // Create new tool
+                        // Create new tool - no existing tool with this ToolCode
                         tool = new Tool
                         {
                             ToolCode = part.ToolCode,
@@ -291,45 +320,56 @@ namespace CncJobShop.Web.Services
 
                     await _db.SaveChangesAsync();
 
-                    // Create QuoteLineItem
+                    // Ensure QuotePriceBreaks has at least one entry (for backwards compatibility)
+                    if (part.QuotePriceBreaks.Count == 0)
+                    {
+                        part.QuotePriceBreaks.Add(new PriceBreakInfo { Quantity = part.Quantity, Price = part.UnitPrice });
+                    }
+
+                    // Create QuoteLineItem (use first price break for legacy fields)
+                    var firstPb = part.QuotePriceBreaks.FirstOrDefault();
                     var lineItem = new QuoteLineItem
                     {
                         QuoteId = quote.Id,
                         ToolId = tool.Id,
-                        Quantity = part.Quantity,
-                        UnitPrice = part.UnitPrice,
+                        Quantity = firstPb?.Quantity ?? part.Quantity,
+                        UnitPrice = firstPb?.Price ?? part.UnitPrice,
                         TotalMaterialCost = part.TotalMaterialCost,
                         CreatedDate = DateTime.UtcNow
                     };
                     _db.QuoteLineItems.Add(lineItem);
+                    await _db.SaveChangesAsync(); // Save to get lineItem.Id
 
-                    // Add/update price break for this quantity
-                    if (part.Quantity > 0 && part.UnitPrice > 0)
+                    // Add all quote price breaks to the line item
+                    foreach (var pb in part.QuotePriceBreaks.Where(p => p.Quantity > 0 && p.Price > 0))
                     {
-                        // Load price breaks if not already loaded (for new tools)
-                        if (tool.PriceBreaks == null)
+                        var lineItemPriceBreak = new QuoteLineItemPriceBreak
                         {
-                            await _db.Entry(tool).Collection(t => t.PriceBreaks).LoadAsync();
-                        }
+                            QuoteLineItemId = lineItem.Id,
+                            Quantity = pb.Quantity,
+                            UnitPrice = pb.Price
+                        };
+                        _db.QuoteLineItemPriceBreaks.Add(lineItemPriceBreak);
 
-                        var existingPriceBreak = tool.PriceBreaks?
-                            .FirstOrDefault(pb => pb.Quantity == part.Quantity);
+                        // Also update the tool's master price breaks
+                        var existingToolPriceBreak = await _db.ToolPriceBreaks
+                            .FirstOrDefaultAsync(tpb => tpb.ToolId == tool.Id && tpb.Quantity == pb.Quantity);
 
-                        if (existingPriceBreak != null)
+                        if (existingToolPriceBreak != null)
                         {
                             // Update existing price break to the new quote price
-                            existingPriceBreak.Price = part.UnitPrice;
+                            existingToolPriceBreak.Price = pb.Price;
                         }
                         else
                         {
-                            // Create new price break
-                            var priceBreak = new ToolPriceBreak
+                            // Create new price break on the tool
+                            var toolPriceBreak = new ToolPriceBreak
                             {
                                 ToolId = tool.Id,
-                                Quantity = part.Quantity,
-                                Price = part.UnitPrice
+                                Quantity = pb.Quantity,
+                                Price = pb.Price
                             };
-                            _db.ToolPriceBreaks.Add(priceBreak);
+                            _db.ToolPriceBreaks.Add(toolPriceBreak);
                         }
                     }
 
@@ -345,7 +385,10 @@ namespace CncJobShop.Web.Services
                 }
                 catch (Exception ex)
                 {
-                    errors.Add($"{part.ToolCode}: {ex.Message}");
+                    // Include inner exception message for better debugging
+                    var message = ex.InnerException?.Message ?? ex.Message;
+                    errors.Add($"{part.ToolCode}: {message}");
+                    _log.Add($"ERROR committing {part.ToolCode}: {message}");
                 }
             }
 
@@ -361,7 +404,7 @@ namespace CncJobShop.Web.Services
             }
 
             _log.Add($"Committed Quote #{quote.QuoteNumber}: {created} tools created, {updated} tools updated, {errors.Count} errors.");
-            return (quote.Id, created, updated, errors);
+            return (quote.Id, quote.QuoteNumber, created, updated, errors);
         }
 
         private async Task CopyToolFile(Tool tool, string? fileName, string tempFolder,

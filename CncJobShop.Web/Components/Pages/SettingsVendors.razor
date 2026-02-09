@@ -1,0 +1,208 @@
+@page "/settings/vendors"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@using CncJobShop.Web.Components.Dialogs
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+@rendermode InteractiveServer
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudIconButton Icon="@Icons.Material.Filled.ArrowBack"
+                   OnClick="@(() => Navigation.NavigateTo("/settings"))"
+                   Size="Size.Large" />
+    <MudText Typo="Typo.h4">Vendors</MudText>
+</MudStack>
+
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-3">
+        <MudText Typo="Typo.h6">Vendor List</MudText>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="AddVendor">
+            Add Vendor
+        </MudButton>
+    </MudStack>
+
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Define vendors for outbound purchase orders. The "Received Stage" determines what manufacturing stage work orders are set to when items from this vendor are received.
+    </MudText>
+
+    @if (loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else if (vendors.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info">No vendors defined. Add one to get started.</MudAlert>
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true">
+            <thead>
+                <tr>
+                    <th>Vendor Name</th>
+                    <th>Received Stage</th>
+                    <th>POs</th>
+                    <th style="width: 120px">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var vendor in vendors.OrderBy(v => v.Name))
+                {
+                    <tr>
+                        <td><strong>@vendor.Name</strong></td>
+                        <td>@(vendor.ReceivedStage ?? "—")</td>
+                        <td>
+                            @{
+                                var poCount = vendorPoCounts.GetValueOrDefault(vendor.Name, 0);
+                            }
+                            @if (poCount > 0)
+                            {
+                                <MudChip T="string" Size="Size.Small" Color="Color.Info">@poCount</MudChip>
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">None</MudText>
+                            }
+                        </td>
+                        <td>
+                            <MudStack Row="true" Spacing="1">
+                                <MudTooltip Text="Edit">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                                                   Size="Size.Small"
+                                                   Color="Color.Primary"
+                                                   OnClick="@(() => EditVendor(vendor))" />
+                                </MudTooltip>
+                                <MudTooltip Text="Delete">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                                   Size="Size.Small"
+                                                   Color="Color.Error"
+                                                   OnClick="@(() => DeleteVendor(vendor))" />
+                                </MudTooltip>
+                            </MudStack>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+</MudPaper>
+
+@code {
+    private List<Vendor> vendors = new();
+    private Dictionary<string, int> vendorPoCounts = new();
+    private bool loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task LoadData()
+    {
+        loading = true;
+        try
+        {
+            vendors = await DbContext.Vendors.ToListAsync();
+
+            vendorPoCounts = await DbContext.OutboundPurchaseOrders
+                .GroupBy(po => po.VendorName)
+                .Select(g => new { VendorName = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.VendorName, x => x.Count);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading vendors: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task AddVendor()
+    {
+        var vendor = new Vendor();
+        var parameters = new DialogParameters { ["Vendor"] = vendor };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = await DialogService.ShowAsync<VendorDialog>("Add Vendor", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled && result.Data is Vendor newVendor)
+        {
+            try
+            {
+                DbContext.Vendors.Add(newVendor);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Vendor '{newVendor.Name}' added!", Severity.Success);
+                await LoadData();
+            }
+            catch (DbUpdateException)
+            {
+                Snackbar.Add($"A vendor named '{newVendor.Name}' already exists.", Severity.Error);
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error adding vendor: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task EditVendor(Vendor vendor)
+    {
+        var parameters = new DialogParameters { ["Vendor"] = vendor };
+        var options = new DialogOptions { CloseOnEscapeKey = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+
+        var dialog = await DialogService.ShowAsync<VendorDialog>("Edit Vendor", parameters, options);
+        var result = await dialog.Result;
+
+        if (!result.Canceled)
+        {
+            try
+            {
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Vendor '{vendor.Name}' updated!", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error updating vendor: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+
+    private async Task DeleteVendor(Vendor vendor)
+    {
+        var poCount = vendorPoCounts.GetValueOrDefault(vendor.Name, 0);
+        string message = poCount > 0
+            ? $"'{vendor.Name}' has {poCount} purchase order(s). Delete this vendor?"
+            : $"Delete vendor '{vendor.Name}'?";
+
+        bool? confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            message,
+            yesText: "Delete",
+            cancelText: "Cancel");
+
+        if (confirm == true)
+        {
+            try
+            {
+                DbContext.Vendors.Remove(vendor);
+                await DbContext.SaveChangesAsync();
+                Snackbar.Add($"Vendor '{vendor.Name}' deleted!", Severity.Success);
+                await LoadData();
+            }
+            catch (Exception ex)
+            {
+                Snackbar.Add($"Error deleting vendor: {ex.Message}", Severity.Error);
+            }
+        }
+    }
+}

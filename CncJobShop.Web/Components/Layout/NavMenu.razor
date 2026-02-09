@@ -1,8 +1,18 @@
+@using CncJobShop.Web.Services
 @inject NavigationManager Navigation
+@inject UserStateService UserState
+@inject AuthService AuthService
+@implements IDisposable
 
 <div class="top-row ps-3 navbar navbar-dark">
     <div class="container-fluid">
         <a class="navbar-brand" href="">Buckingham</a>
+        @if (UserState.IsAuthenticated)
+        {
+            <span class="navbar-text ms-auto" style="color: rgba(255,255,255,0.7); font-size: 0.85rem;">
+                @UserState.DisplayName
+            </span>
+        }
     </div>
 </div>
 
@@ -123,20 +133,41 @@
                 </a>
             </div>
             <div class="nav-item">
-                <a class="nav-link @(IsActive("/import"))" href="/import" target="_blank">
-                    Import Data
-                </a>
-            </div>
-            <div class="nav-item">
                 <a class="nav-link @(IsActive("/settings"))" href="/settings" target="_blank">
                     Settings
                 </a>
             </div>
+            @if (UserState.IsAuthenticated)
+            {
+                <div class="nav-item">
+                    <a class="nav-link" href="javascript:void(0)" @onclick="HandleLogout" @onclick:preventDefault>
+                        Log Out
+                    </a>
+                </div>
+            }
+            else
+            {
+                <div class="nav-item">
+                    <a class="nav-link @(IsActive("/login"))" href="/login">
+                        Log In
+                    </a>
+                </div>
+            }
         </div>
     </nav>
 </div>
 
 @code {
+    protected override void OnInitialized()
+    {
+        UserState.OnChange += StateHasChanged;
+    }
+
+    public void Dispose()
+    {
+        UserState.OnChange -= StateHasChanged;
+    }
+
     private string IsActive(string path)
     {
         var currentUri = Navigation.ToBaseRelativePath(Navigation.Uri);
@@ -145,5 +176,22 @@
         if (path != "/" && ("/" + currentUri).StartsWith(path))
             return "active";
         return "";
+    }
+
+    private async Task HandleLogout()
+    {
+        try
+        {
+            await AuthService.LogoutAsync();
+        }
+        catch
+        {
+            // Session storage may fail, that's ok
+        }
+        finally
+        {
+            UserState.SetUser(null);
+            Navigation.NavigateTo("/login");
+        }
     }
 }

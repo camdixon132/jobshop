@@ -25,5 +25,6 @@ namespace CncJobShop.Domain.Entities
         // Navigation
         public virtual Quote Quote { get; set; } = null!;
         public virtual Tool Tool { get; set; } = null!;
+        public virtual ICollection<QuoteLineItemPriceBreak> PriceBreaks { get; set; } = new List<QuoteLineItemPriceBreak>();
     }
 }

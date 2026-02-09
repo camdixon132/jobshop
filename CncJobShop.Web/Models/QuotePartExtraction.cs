@@ -26,10 +26,13 @@ namespace CncJobShop.Web.Models
         public int? SteamGrooveCount { get; set; }
         public string? AdditionalFeatures { get; set; }
 
-        // Quote line item data
+        // Quote line item data (for backwards compatibility, the first price break is reflected here)
         public int Quantity { get; set; } = 1;
         public decimal UnitPrice { get; set; }
         public decimal? TotalMaterialCost { get; set; }
+
+        // Multiple price breaks for this quote
+        public List<PriceBreakInfo> QuotePriceBreaks { get; set; } = new() { new PriceBreakInfo { Quantity = 1, Price = 0 } };
 
         // Associated files
         public string? PdfFileName { get; set; }

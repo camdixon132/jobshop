@@ -1,0 +1,323 @@
+@page "/settings/users"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Services
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@inject ApplicationDbContext DbContext
+@inject AuthService AuthService
+@inject UserStateService UserState
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+@rendermode InteractiveServer
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudIconButton Icon="@Icons.Material.Filled.ArrowBack" OnClick="@(() => Navigation.NavigateTo("/settings"))" />
+    <MudText Typo="Typo.h4">User Management</MudText>
+</MudStack>
+
+@if (!isInitialized)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudPaper Elevation="2" Class="pa-4 mb-4">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
+            <MudText Typo="Typo.h6">Users</MudText>
+            <MudSpacer />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                       StartIcon="@Icons.Material.Filled.PersonAdd"
+                       OnClick="OpenAddUserDialog">
+                Add User
+            </MudButton>
+        </MudStack>
+
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Authorization</th>
+                    <th>Status</th>
+                    <th>Last Login</th>
+                    <th style="width: 150px;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var user in users)
+                {
+                    <tr>
+                        <td>@user.FullName</td>
+                        <td>@user.Email</td>
+                        <td>
+                            <MudChip T="string" Size="Size.Small" Color="Color.Info">
+                                @user.AuthorizationLevel
+                            </MudChip>
+                        </td>
+                        <td>
+                            @if (user.IsActive)
+                            {
+                                <MudChip T="string" Size="Size.Small" Color="Color.Success">Active</MudChip>
+                            }
+                            else
+                            {
+                                <MudChip T="string" Size="Size.Small" Color="Color.Error">Inactive</MudChip>
+                            }
+                        </td>
+                        <td>
+                            @if (user.LastLoginDate.HasValue)
+                            {
+                                @user.LastLoginDate.Value.ToLocalTime().ToString("g")
+                            }
+                            else
+                            {
+                                <span style="color: var(--mud-palette-text-secondary);">Never</span>
+                            }
+                        </td>
+                        <td>
+                            <MudStack Row="true" Spacing="1">
+                                <MudTooltip Text="Reset Password">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Key" Size="Size.Small"
+                                                   Color="Color.Warning"
+                                                   OnClick="@(() => OpenResetPasswordDialog(user))" />
+                                </MudTooltip>
+                                <MudTooltip Text="@(user.IsActive ? "Deactivate" : "Activate")">
+                                    <MudIconButton Icon="@(user.IsActive ? Icons.Material.Filled.PersonOff : Icons.Material.Filled.PersonAdd)"
+                                                   Size="Size.Small"
+                                                   Color="@(user.IsActive ? Color.Error : Color.Success)"
+                                                   OnClick="@(() => ToggleUserStatus(user))" />
+                                </MudTooltip>
+                            </MudStack>
+                        </td>
+                    </tr>
+                }
+                @if (users.Count == 0)
+                {
+                    <tr>
+                        <td colspan="6" style="text-align: center; color: var(--mud-palette-text-secondary);">
+                            No users found. Click "Add User" to create one.
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    </MudPaper>
+}
+
+@* Add User Dialog *@
+<MudDialog @bind-Visible="showAddDialog">
+    <TitleContent>
+        <MudText Typo="Typo.h6">
+            <MudIcon Icon="@Icons.Material.Filled.PersonAdd" Class="mr-2" />
+            Add New User
+        </MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudForm @ref="addForm" @bind-IsValid="addFormValid">
+            <MudGrid Spacing="2">
+                <MudItem xs="6">
+                    <MudTextField T="string" @bind-Value="newUser.FirstName" Label="First Name"
+                                  Variant="Variant.Outlined" Required="true" RequiredError="Required" />
+                </MudItem>
+                <MudItem xs="6">
+                    <MudTextField T="string" @bind-Value="newUser.LastName" Label="Last Name"
+                                  Variant="Variant.Outlined" Required="true" RequiredError="Required" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField T="string" @bind-Value="newUser.Email" Label="Email"
+                                  Variant="Variant.Outlined" InputType="InputType.Email"
+                                  Required="true" RequiredError="Required" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudTextField T="string" @bind-Value="newUserPassword" Label="Password"
+                                  Variant="Variant.Outlined"
+                                  InputType="@(showNewPassword ? InputType.Text : InputType.Password)"
+                                  Adornment="Adornment.End"
+                                  AdornmentIcon="@(showNewPassword ? Icons.Material.Filled.Visibility : Icons.Material.Filled.VisibilityOff)"
+                                  OnAdornmentClick="@(() => showNewPassword = !showNewPassword)"
+                                  Required="true" RequiredError="Required" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudSelect T="AuthorizationLevel" @bind-Value="newUser.AuthorizationLevel"
+                               Label="Authorization Level" Variant="Variant.Outlined">
+                        <MudSelectItem Value="AuthorizationLevel.ADMIN">ADMIN</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+            </MudGrid>
+        </MudForm>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => showAddDialog = false)">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled"
+                   Disabled="@(!addFormValid || isSaving)"
+                   OnClick="CreateUser">
+            @if (isSaving)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+            }
+            Create User
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@* Reset Password Dialog *@
+<MudDialog @bind-Visible="showResetDialog">
+    <TitleContent>
+        <MudText Typo="Typo.h6">
+            <MudIcon Icon="@Icons.Material.Filled.Key" Class="mr-2" />
+            Reset Password for @selectedUser?.FullName
+        </MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField T="string" @bind-Value="resetPassword" Label="New Password"
+                      Variant="Variant.Outlined"
+                      InputType="@(showResetPassword ? InputType.Text : InputType.Password)"
+                      Adornment="Adornment.End"
+                      AdornmentIcon="@(showResetPassword ? Icons.Material.Filled.Visibility : Icons.Material.Filled.VisibilityOff)"
+                      OnAdornmentClick="@(() => showResetPassword = !showResetPassword)"
+                      FullWidth="true" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => showResetDialog = false)">Cancel</MudButton>
+        <MudButton Color="Color.Warning" Variant="Variant.Filled"
+                   Disabled="@(string.IsNullOrWhiteSpace(resetPassword) || isSaving)"
+                   OnClick="ResetPassword">
+            @if (isSaving)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+            }
+            Reset Password
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private List<User> users = new();
+    private bool isInitialized = false;
+    private bool isSaving = false;
+
+    // Add user dialog
+    private bool showAddDialog = false;
+    private MudForm addForm = null!;
+    private bool addFormValid = false;
+    private User newUser = new();
+    private string newUserPassword = "";
+    private bool showNewPassword = false;
+
+    // Reset password dialog
+    private bool showResetDialog = false;
+    private User? selectedUser;
+    private string resetPassword = "";
+    private bool showResetPassword = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadUsers();
+        isInitialized = true;
+    }
+
+    private async Task LoadUsers()
+    {
+        users = await DbContext.Users.OrderBy(u => u.LastName).ThenBy(u => u.FirstName).ToListAsync();
+    }
+
+    private void OpenAddUserDialog()
+    {
+        newUser = new User { AuthorizationLevel = AuthorizationLevel.ADMIN };
+        newUserPassword = "";
+        showNewPassword = false;
+        showAddDialog = true;
+    }
+
+    private async Task CreateUser()
+    {
+        if (!addFormValid || isSaving) return;
+
+        isSaving = true;
+        StateHasChanged();
+
+        try
+        {
+            var user = await AuthService.CreateUserAsync(
+                newUser.FirstName,
+                newUser.LastName,
+                newUser.Email,
+                newUserPassword,
+                newUser.AuthorizationLevel);
+
+            if (user != null)
+            {
+                Snackbar.Add($"User '{user.FullName}' created successfully.", Severity.Success);
+                showAddDialog = false;
+                await LoadUsers();
+            }
+            else
+            {
+                Snackbar.Add("A user with this email already exists.", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error creating user: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            isSaving = false;
+            StateHasChanged();
+        }
+    }
+
+    private void OpenResetPasswordDialog(User user)
+    {
+        selectedUser = user;
+        resetPassword = "";
+        showResetPassword = false;
+        showResetDialog = true;
+    }
+
+    private async Task ResetPassword()
+    {
+        if (selectedUser == null || string.IsNullOrWhiteSpace(resetPassword) || isSaving) return;
+
+        isSaving = true;
+        StateHasChanged();
+
+        try
+        {
+            var success = await AuthService.ResetPasswordAsync(selectedUser.Id, resetPassword);
+            if (success)
+            {
+                Snackbar.Add($"Password reset for '{selectedUser.FullName}'.", Severity.Success);
+                showResetDialog = false;
+            }
+            else
+            {
+                Snackbar.Add("Failed to reset password.", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            isSaving = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ToggleUserStatus(User user)
+    {
+        try
+        {
+            user.IsActive = !user.IsActive;
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"User '{user.FullName}' {(user.IsActive ? "activated" : "deactivated")}.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error: {ex.Message}", Severity.Error);
+        }
+    }
+}

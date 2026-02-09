@@ -1,0 +1,1008 @@
+@page "/settings/documents"
+@using CncJobShop.Domain.Entities
+@using CncJobShop.Infrastructure.Data
+@using CncJobShop.Web.Services
+@using Microsoft.EntityFrameworkCore
+@using MudBlazor
+@using CncJobShop.Web.Components.Dialogs
+@inject ApplicationDbContext DbContext
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject IWebHostEnvironment Env
+@inject IConfiguration Configuration
+@inject NavigationManager Navigation
+@rendermode InteractiveServer
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudIconButton Icon="@Icons.Material.Filled.ArrowBack"
+                   OnClick="@(() => Navigation.NavigateTo("/settings"))"
+                   Size="Size.Large" />
+    <MudText Typo="Typo.h4">Documents & Data</MudText>
+</MudStack>
+
+@* Documents Folder Section *@
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudText Typo="Typo.h6" Class="mb-2">Documents Folder</MudText>
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Blueprint PDFs and other tool documents are stored in this folder, organized by tool code.
+        To link a new blueprint, place the PDF in the tool's subfolder and click "Sync Blueprints".
+    </MudText>
+    <MudTextField T="string" Value="@documentsPath" ReadOnly="true"
+                  Label="Path" Variant="Variant.Outlined" />
+    <MudStack Row="true" Spacing="2" Class="mt-3">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Sync"
+                   OnClick="SyncBlueprints"
+                   Disabled="@syncing">
+            @if (syncing)
+            {
+                <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-2" />
+                <span>Syncing...</span>
+            }
+            else
+            {
+                <span>Sync Blueprints</span>
+            }
+        </MudButton>
+    </MudStack>
+    @if (syncResult != null)
+    {
+        <MudAlert Severity="Severity.Info" Class="mt-3">@syncResult</MudAlert>
+    }
+</MudPaper>
+
+@* Import Excel Data Section *@
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudText Typo="Typo.h6" Class="mb-2">Import Excel Data</MudText>
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Import data from your XFileGKNAutoTracker Excel workbook into the database.
+        This will clear all existing data and replace it with the Excel contents.
+    </MudText>
+    <MudGrid>
+        <MudItem xs="12">
+            <MudTextField T="string"
+                          @bind-Value="filePath"
+                          Label="Excel File Path"
+                          Variant="Variant.Outlined"
+                          HelperText="Full path to XFileGKNAutoTracker1.8.xlsx" />
+        </MudItem>
+        <MudItem xs="12">
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-4">
+                This will DELETE all existing data (tools, releases, work orders, inventory, allocations, etc.)
+                and replace it with data from the Excel file.
+            </MudAlert>
+        </MudItem>
+        <MudItem xs="12">
+            <MudStack Row="true" Spacing="4">
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Primary"
+                           StartIcon="@Icons.Material.Filled.Upload"
+                           OnClick="RunImport"
+                           Disabled="@importing">
+                    @if (importing)
+                    {
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-2" />
+                        <span>Importing...</span>
+                    }
+                    else
+                    {
+                        <span>Import from Excel</span>
+                    }
+                </MudButton>
+                @if (importComplete)
+                {
+                    <MudChip T="string"
+                             Color="@(importSuccess ? Color.Success : Color.Error)"
+                             Size="Size.Medium">
+                        @(importSuccess ? "Import Successful" : "Import Failed")
+                    </MudChip>
+                }
+            </MudStack>
+        </MudItem>
+    </MudGrid>
+</MudPaper>
+
+@* Import Master Tool List Section *@
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudText Typo="Typo.h6" Class="mb-2">Import Master Tool List</MudText>
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Import tools from your Tool Master Table Excel file into the Master Tool database.
+        This will clear existing master tool data and replace it.
+    </MudText>
+    <MudGrid>
+        <MudItem xs="12">
+            <MudTextField T="string"
+                          @bind-Value="masterToolFilePath"
+                          Label="Tool Master Table File Path"
+                          Variant="Variant.Outlined"
+                          HelperText="Full path to Tool Master Table.xlsx" />
+        </MudItem>
+        <MudItem xs="12">
+            <MudStack Row="true" Spacing="4">
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Secondary"
+                           StartIcon="@Icons.Material.Filled.Upload"
+                           OnClick="RunMasterToolImport"
+                           Disabled="@importingMasterTools">
+                    @if (importingMasterTools)
+                    {
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-2" />
+                        <span>Importing...</span>
+                    }
+                    else
+                    {
+                        <span>Import Master Tools</span>
+                    }
+                </MudButton>
+                @if (masterToolImportComplete)
+                {
+                    <MudChip T="string"
+                             Color="@(masterToolImportSuccess ? Color.Success : Color.Error)"
+                             Size="Size.Medium">
+                        @(masterToolImportSuccess ? "Import Successful" : "Import Failed")
+                    </MudChip>
+                }
+            </MudStack>
+        </MudItem>
+    </MudGrid>
+</MudPaper>
+
+@* Update Kanban List Section *@
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudText Typo="Typo.h6" Class="mb-2">Update Kanban List</MudText>
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Update kanban flags and metadata from the Kanban Master Table.
+        This will NOT delete any tools or touch work orders, releases, shipments, or inventory.
+        Tools removed from the kanban list will have their kanban flag cleared.
+    </MudText>
+    <MudGrid>
+        <MudItem xs="12">
+            <MudTextField T="string"
+                          @bind-Value="kanbanFilePath"
+                          Label="Kanban Master Table File Path"
+                          Variant="Variant.Outlined"
+                          HelperText="Full path to Kanban Master Table.xlsx" />
+        </MudItem>
+        <MudItem xs="12">
+            <MudStack Row="true" Spacing="4">
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Tertiary"
+                           StartIcon="@Icons.Material.Filled.Sync"
+                           OnClick="RunKanbanUpdate"
+                           Disabled="@importingKanban">
+                    @if (importingKanban)
+                    {
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-2" />
+                        <span>Updating...</span>
+                    }
+                    else
+                    {
+                        <span>Update Kanban List</span>
+                    }
+                </MudButton>
+                @if (kanbanUpdateComplete)
+                {
+                    <MudChip T="string"
+                             Color="@(kanbanUpdateSuccess ? Color.Success : Color.Error)"
+                             Size="Size.Medium">
+                        @(kanbanUpdateSuccess ? "Update Successful" : "Update Failed")
+                    </MudChip>
+                }
+            </MudStack>
+        </MudItem>
+    </MudGrid>
+</MudPaper>
+
+@* QB Jobs Data Migration Section *@
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudText Typo="Typo.h6" Class="mb-2">QB Jobs Data Migration</MudText>
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Populate QB Job tool lists from the existing Kanban Master tool data. This will add all tools that have a QB Job number
+        assigned to their corresponding QB Job with a default ordered quantity of 10. You can then edit the quantities as needed.
+    </MudText>
+    <MudButton Variant="Variant.Filled" Color="Color.Warning"
+               StartIcon="@Icons.Material.Filled.DataSaverOn"
+               OnClick="PopulateQbJobTools"
+               Disabled="@populatingQbTools">
+        @if (populatingQbTools)
+        {
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-2" />
+            <span>Populating...</span>
+        }
+        else
+        {
+            <span>Populate QB Job Tools</span>
+        }
+    </MudButton>
+    @if (qbToolsResult != null)
+    {
+        <MudAlert Severity="@qbToolsResultSeverity" Class="mt-3">@qbToolsResult</MudAlert>
+    }
+</MudPaper>
+
+@* PDF Templates Section *@
+<MudPaper Elevation="2" Class="pa-4 mb-4">
+    <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-3">
+        <MudText Typo="Typo.h6">PDF Templates</MudText>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="AddPdfTemplate">
+            Add Template
+        </MudButton>
+    </MudStack>
+
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Customize the appearance of generated PDF documents (quotes, purchase orders, order sheets).
+        Each document type can have multiple templates with one set as default.
+    </MudText>
+
+    @if (pdfTemplates.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info">
+            No custom templates defined. Click "Add Template" to create one.
+        </MudAlert>
+    }
+    else
+    {
+        @foreach (var templateType in new[] { "Quote", "PurchaseOrder", "SbsmOrder" })
+        {
+            var templatesOfType = pdfTemplates.Where(t => t.TemplateType == templateType).ToList();
+            if (templatesOfType.Any())
+            {
+                <MudText Typo="Typo.subtitle1" Class="mt-4 mb-2">
+                    @GetTemplateTypeDisplayName(templateType)
+                </MudText>
+                <MudSimpleTable Dense="true" Hover="true" Bordered="true" Striped="true">
+                    <thead>
+                        <tr>
+                            <th>Template Name</th>
+                            <th style="width: 100px">Default</th>
+                            <th style="width: 180px">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var template in templatesOfType.OrderByDescending(t => t.IsDefault).ThenBy(t => t.Name))
+                        {
+                            <tr>
+                                <td>
+                                    <strong>@template.Name</strong>
+                                    @if (template.IsSystemTemplate)
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Color="Color.Default" Class="ml-2">System</MudChip>
+                                    }
+                                </td>
+                                <td>
+                                    @if (template.IsDefault)
+                                    {
+                                        <MudIcon Icon="@Icons.Material.Filled.Check" Color="Color.Success" />
+                                    }
+                                    else
+                                    {
+                                        <MudButton Size="Size.Small"
+                                                   Variant="Variant.Text"
+                                                   OnClick="@(() => SetDefaultTemplate(template))">
+                                            Set Default
+                                        </MudButton>
+                                    }
+                                </td>
+                                <td>
+                                    <MudStack Row="true" Spacing="1">
+                                        <MudTooltip Text="Edit Properties">
+                                            <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                                                           Size="Size.Small"
+                                                           Color="Color.Primary"
+                                                           OnClick="@(() => EditPdfTemplate(template))" />
+                                        </MudTooltip>
+                                        <MudTooltip Text="Visual Designer">
+                                            <MudIconButton Icon="@Icons.Material.Filled.DesignServices"
+                                                           Size="Size.Small"
+                                                           Color="Color.Info"
+                                                           OnClick="@(() => OpenVisualDesigner(template))" />
+                                        </MudTooltip>
+                                        <MudTooltip Text="Duplicate">
+                                            <MudIconButton Icon="@Icons.Material.Filled.ContentCopy"
+                                                           Size="Size.Small"
+                                                           Color="Color.Secondary"
+                                                           OnClick="@(() => DuplicatePdfTemplate(template))" />
+                                        </MudTooltip>
+                                        @if (!template.IsSystemTemplate)
+                                        {
+                                            <MudTooltip Text="Delete">
+                                                <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                                               Size="Size.Small"
+                                                               Color="Color.Error"
+                                                               OnClick="@(() => DeletePdfTemplate(template))" />
+                                            </MudTooltip>
+                                        }
+                                    </MudStack>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            }
+        }
+    }
+</MudPaper>
+
+@* Import Log *@
+@if (logMessages.Count > 0)
+{
+    <MudPaper Elevation="2" Class="pa-4">
+        <MudText Typo="Typo.h6" Class="mb-2">Import Log</MudText>
+        <MudPaper Outlined="true" Class="pa-3" Style="max-height: 400px; overflow-y: auto; font-family: monospace; font-size: 0.8125rem; background-color: #0d1117; color: #c9d1d9;">
+            @foreach (var msg in logMessages)
+            {
+                <div style="@(msg.StartsWith("WARNING") ? "color: #d29922;" : msg.StartsWith("IMPORT FAILED") ? "color: #f85149;" : msg.Contains("Imported") ? "color: #3fb950;" : "")">
+                    @msg
+                </div>
+            }
+        </MudPaper>
+    </MudPaper>
+}
+
+@code {
+    // Documents folder
+    private string documentsPath = "";
+    private string? syncResult;
+    private bool syncing = false;
+
+    // Excel import
+    private string filePath = "";
+    private bool importing = false;
+    private bool importComplete = false;
+    private bool importSuccess = false;
+    private List<string> logMessages = new();
+
+    // Master tool import
+    private string masterToolFilePath = "";
+    private bool importingMasterTools = false;
+    private bool masterToolImportComplete = false;
+    private bool masterToolImportSuccess = false;
+
+    // Kanban update
+    private string kanbanFilePath = "";
+    private bool importingKanban = false;
+    private bool kanbanUpdateComplete = false;
+    private bool kanbanUpdateSuccess = false;
+
+    // QB Job tools migration
+    private bool populatingQbTools = false;
+    private string? qbToolsResult;
+    private Severity qbToolsResultSeverity = Severity.Info;
+
+    // PDF Templates
+    private List<PdfTemplate> pdfTemplates = new();
+    private bool loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        documentsPath = ResolveBasePath();
+        InitializeFilePaths();
+        await LoadData();
+    }
+
+    private void InitializeFilePaths()
+    {
+        var contentRoot = Env.ContentRootPath;
+        var kanbanRoot = Directory.GetParent(contentRoot)?.FullName ?? contentRoot;
+
+        var defaultPath = Path.Combine(kanbanRoot, "XFileGKNAutoTracker1.8.xlsx");
+        if (File.Exists(defaultPath))
+            filePath = defaultPath;
+
+        var defaultMasterToolPath = Path.Combine(kanbanRoot, "Tool Master Table.xlsx");
+        if (File.Exists(defaultMasterToolPath))
+            masterToolFilePath = defaultMasterToolPath;
+
+        var defaultKanbanPath = Path.Combine(kanbanRoot, "Kanban Master Table.xlsx");
+        if (File.Exists(defaultKanbanPath))
+            kanbanFilePath = defaultKanbanPath;
+    }
+
+    private string ResolveBasePath()
+    {
+        var basePath = Configuration["DocumentsBasePath"] ?? "ToolDocuments";
+        if (!Path.IsPathRooted(basePath))
+        {
+            var kanbanRoot = Directory.GetParent(Env.ContentRootPath)?.FullName ?? Env.ContentRootPath;
+            basePath = Path.Combine(kanbanRoot, basePath);
+        }
+        return basePath;
+    }
+
+    private async Task LoadData()
+    {
+        loading = true;
+        try
+        {
+            await EnsureSystemTemplatesExist();
+            pdfTemplates = await DbContext.PdfTemplates
+                .OrderBy(t => t.TemplateType)
+                .ThenByDescending(t => t.IsDefault)
+                .ThenBy(t => t.Name)
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error loading settings: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task SyncBlueprints()
+    {
+        syncing = true;
+        syncResult = null;
+        StateHasChanged();
+
+        try
+        {
+            var basePath = ResolveBasePath();
+            if (!Directory.Exists(basePath))
+            {
+                syncResult = $"Documents folder not found: {basePath}";
+                return;
+            }
+
+            var existingDocs = await DbContext.ToolDocuments
+                .Select(d => new { d.ToolId, d.FileName })
+                .ToListAsync();
+            var existingSet = new HashSet<string>(
+                existingDocs.Select(d => $"{d.ToolId}|{d.FileName}"),
+                StringComparer.OrdinalIgnoreCase);
+
+            var tools = await DbContext.Tools
+                .Select(t => new { t.Id, t.ToolCode })
+                .ToListAsync();
+            var toolLookup = tools.ToDictionary(
+                t => t.ToolCode.Trim(),
+                t => t,
+                StringComparer.OrdinalIgnoreCase);
+
+            var toolsSorted = tools.OrderByDescending(t => t.ToolCode.Trim().Length).ToList();
+
+            int linked = 0;
+            int skippedNoTool = 0;
+
+            var subdirs = Directory.GetDirectories(basePath);
+            foreach (var subdir in subdirs)
+            {
+                var folderName = Path.GetFileName(subdir);
+
+                var tool = toolLookup.TryGetValue(folderName, out var exactMatch)
+                    ? exactMatch
+                    : null;
+
+                if (tool == null)
+                {
+                    var folderLower = folderName.ToLowerInvariant();
+                    tool = toolsSorted.FirstOrDefault(t =>
+                        folderLower.StartsWith(t.ToolCode.Trim().ToLowerInvariant()));
+                }
+
+                if (tool == null)
+                {
+                    skippedNoTool++;
+                    continue;
+                }
+
+                var files = Directory.GetFiles(subdir);
+                foreach (var filePath in files)
+                {
+                    var fileName = Path.GetFileName(filePath);
+                    var key = $"{tool.Id}|{fileName}";
+
+                    if (existingSet.Contains(key))
+                        continue;
+
+                    var ext = Path.GetExtension(fileName).ToLowerInvariant();
+                    var docType = ext switch
+                    {
+                        ".pdf" => "Blueprint",
+                        ".doc" or ".docx" => "Document",
+                        ".xls" or ".xlsx" => "Spreadsheet",
+                        ".png" or ".jpg" or ".jpeg" => "Image",
+                        _ => "Other"
+                    };
+
+                    var doc = new ToolDocument
+                    {
+                        ToolId = tool.Id,
+                        FileName = fileName,
+                        FilePath = Path.Combine(folderName, fileName),
+                        DocumentType = docType,
+                        Description = "Synced from documents folder",
+                        UploadDate = DateTime.UtcNow
+                    };
+
+                    DbContext.ToolDocuments.Add(doc);
+                    existingSet.Add(key);
+                    linked++;
+                }
+            }
+
+            if (linked > 0)
+                await DbContext.SaveChangesAsync();
+
+            var parts = new List<string>();
+            parts.Add($"Linked {linked} new document(s)");
+            if (skippedNoTool > 0)
+                parts.Add($"{skippedNoTool} folder(s) had no matching tool");
+            syncResult = string.Join(". ", parts) + ".";
+        }
+        catch (Exception ex)
+        {
+            syncResult = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            syncing = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task RunImport()
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            Snackbar.Add("Please enter the file path.", Severity.Warning);
+            return;
+        }
+
+        if (!File.Exists(filePath))
+        {
+            Snackbar.Add($"File not found: {filePath}", Severity.Error);
+            return;
+        }
+
+        importing = true;
+        importComplete = false;
+        logMessages.Clear();
+        StateHasChanged();
+
+        try
+        {
+            var importer = new ExcelImportService(DbContext);
+            importSuccess = await importer.ImportFromExcel(filePath);
+            logMessages = importer.Log.ToList();
+
+            if (importSuccess)
+                Snackbar.Add("Import completed successfully!", Severity.Success);
+            else
+                Snackbar.Add("Import failed. Check the log below.", Severity.Error);
+        }
+        catch (Exception ex)
+        {
+            importSuccess = false;
+            logMessages.Add($"IMPORT FAILED: {ex.Message}");
+            Snackbar.Add($"Error: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            importing = false;
+            importComplete = true;
+            StateHasChanged();
+        }
+    }
+
+    private async Task RunMasterToolImport()
+    {
+        if (string.IsNullOrWhiteSpace(masterToolFilePath))
+        {
+            Snackbar.Add("Please enter the master tool file path.", Severity.Warning);
+            return;
+        }
+
+        if (!File.Exists(masterToolFilePath))
+        {
+            Snackbar.Add($"File not found: {masterToolFilePath}", Severity.Error);
+            return;
+        }
+
+        importingMasterTools = true;
+        masterToolImportComplete = false;
+        logMessages.Clear();
+        StateHasChanged();
+
+        try
+        {
+            var docsBasePath = Configuration["DocumentsBasePath"] ?? "ToolDocuments";
+            if (!Path.IsPathRooted(docsBasePath))
+            {
+                var kanbanRoot = Directory.GetParent(Env.ContentRootPath)?.FullName ?? Env.ContentRootPath;
+                docsBasePath = Path.Combine(kanbanRoot, docsBasePath);
+            }
+            var importer = new ExcelImportService(DbContext, docsBasePath);
+            masterToolImportSuccess = await importer.ImportMasterTools(masterToolFilePath);
+            logMessages = importer.Log.ToList();
+
+            if (masterToolImportSuccess)
+                Snackbar.Add("Master tool import completed!", Severity.Success);
+            else
+                Snackbar.Add("Master tool import failed. Check the log below.", Severity.Error);
+        }
+        catch (Exception ex)
+        {
+            masterToolImportSuccess = false;
+            logMessages.Add($"MASTER TOOL IMPORT FAILED: {ex.Message}");
+            Snackbar.Add($"Error: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            importingMasterTools = false;
+            masterToolImportComplete = true;
+            StateHasChanged();
+        }
+    }
+
+    private async Task RunKanbanUpdate()
+    {
+        if (string.IsNullOrWhiteSpace(kanbanFilePath))
+        {
+            Snackbar.Add("Please enter the kanban file path.", Severity.Warning);
+            return;
+        }
+
+        if (!File.Exists(kanbanFilePath))
+        {
+            Snackbar.Add($"File not found: {kanbanFilePath}", Severity.Error);
+            return;
+        }
+
+        importingKanban = true;
+        kanbanUpdateComplete = false;
+        logMessages.Clear();
+        StateHasChanged();
+
+        try
+        {
+            var importer = new ExcelImportService(DbContext);
+            kanbanUpdateSuccess = await importer.UpdateKanbanFromExcel(kanbanFilePath);
+            logMessages = importer.Log.ToList();
+
+            if (kanbanUpdateSuccess)
+                Snackbar.Add("Kanban list updated!", Severity.Success);
+            else
+                Snackbar.Add("Kanban update failed. Check the log below.", Severity.Error);
+        }
+        catch (Exception ex)
+        {
+            kanbanUpdateSuccess = false;
+            logMessages.Add($"KANBAN UPDATE FAILED: {ex.Message}");
+            Snackbar.Add($"Error: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            importingKanban = false;
+            kanbanUpdateComplete = true;
+            StateHasChanged();
+        }
+    }
+
+    private async Task PopulateQbJobTools()
+    {
+        populatingQbTools = true;
+        qbToolsResult = null;
+        StateHasChanged();
+
+        try
+        {
+            var toolsWithQbJob = await DbContext.Tools
+                .Where(t => t.QbJobNumber != null && t.QbJobNumber != "" && t.IsActive)
+                .Select(t => new { t.Id, t.QbJobNumber })
+                .ToListAsync();
+
+            var purchaseOrders = await DbContext.PurchaseOrders
+                .Select(po => new { po.Id, po.QbNumber })
+                .ToListAsync();
+
+            var poLookup = purchaseOrders.ToDictionary(po => po.QbNumber, po => po.Id);
+
+            var existingRecords = await DbContext.PurchaseOrderTools
+                .Select(pot => new { pot.PurchaseOrderId, pot.ToolId })
+                .ToListAsync();
+
+            var existingSet = new HashSet<string>(
+                existingRecords.Select(r => $"{r.PurchaseOrderId}|{r.ToolId}"));
+
+            int addedCount = 0;
+            int skippedCount = 0;
+
+            foreach (var tool in toolsWithQbJob)
+            {
+                if (!poLookup.TryGetValue(tool.QbJobNumber!, out var poId))
+                {
+                    skippedCount++;
+                    continue;
+                }
+
+                var key = $"{poId}|{tool.Id}";
+                if (existingSet.Contains(key))
+                {
+                    continue;
+                }
+
+                var pot = new PurchaseOrderTool
+                {
+                    PurchaseOrderId = poId,
+                    ToolId = tool.Id,
+                    QuantityOrdered = 10,
+                    CreatedDate = DateTime.UtcNow
+                };
+                DbContext.PurchaseOrderTools.Add(pot);
+                addedCount++;
+            }
+
+            if (addedCount > 0)
+            {
+                await DbContext.SaveChangesAsync();
+            }
+
+            qbToolsResult = $"Added {addedCount} tool(s) to QB Jobs. {skippedCount} skipped (QB Job not found).";
+            qbToolsResultSeverity = addedCount > 0 ? Severity.Success : Severity.Info;
+        }
+        catch (Exception ex)
+        {
+            qbToolsResult = $"Error: {ex.Message}";
+            qbToolsResultSeverity = Severity.Error;
+        }
+        finally
+        {
+            populatingQbTools = false;
+            StateHasChanged();
+        }
+    }
+
+    // --- PDF Template Methods ---
+
+    private string GetTemplateTypeDisplayName(string type) => type switch
+    {
+        "Quote" => "Quotes",
+        "PurchaseOrder" => "Purchase Orders",
+        "SbsmOrder" => "SBSM Order Sheets",
+        _ => type
+    };
+
+    private void AddPdfTemplate()
+    {
+        Navigation.NavigateTo("/settings/pdf-template/new/Quote");
+    }
+
+    private void EditPdfTemplate(PdfTemplate template)
+    {
+        Navigation.NavigateTo($"/settings/pdf-template/{template.Id}");
+    }
+
+    private void OpenVisualDesigner(PdfTemplate template)
+    {
+        Navigation.NavigateTo($"/settings/pdf-designer/{template.Id}");
+    }
+
+    private async Task SetDefaultTemplate(PdfTemplate template)
+    {
+        var othersOfType = pdfTemplates
+            .Where(t => t.TemplateType == template.TemplateType && t.Id != template.Id && t.IsDefault);
+        foreach (var t in othersOfType)
+        {
+            t.IsDefault = false;
+        }
+        template.IsDefault = true;
+        await DbContext.SaveChangesAsync();
+        Snackbar.Add($"'{template.Name}' is now the default for {GetTemplateTypeDisplayName(template.TemplateType)}.", Severity.Success);
+        await LoadData();
+    }
+
+    private async Task DuplicatePdfTemplate(PdfTemplate template)
+    {
+        var nameDialog = await DialogService.ShowAsync<SaveAsDialog>(
+            "Duplicate Template",
+            new DialogParameters { ["DefaultName"] = $"{template.Name} (Copy)", ["Title"] = "Duplicate Template" });
+        var result = await nameDialog.Result;
+
+        if (!result.Canceled && result.Data is string newName)
+        {
+            var duplicate = ClonePdfTemplate(template);
+            duplicate.Id = 0;
+            duplicate.Name = newName;
+            duplicate.IsSystemTemplate = false;
+            duplicate.IsDefault = false;
+            duplicate.CreatedDate = DateTime.UtcNow;
+            duplicate.LastModifiedDate = null;
+            DbContext.PdfTemplates.Add(duplicate);
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"Template '{newName}' created!", Severity.Success);
+            await LoadData();
+        }
+    }
+
+    private async Task DeletePdfTemplate(PdfTemplate template)
+    {
+        if (template.IsSystemTemplate)
+        {
+            Snackbar.Add("System templates cannot be deleted.", Severity.Warning);
+            return;
+        }
+
+        bool? confirm = await DialogService.ShowMessageBox(
+            "Confirm Delete",
+            $"Delete template '{template.Name}'?",
+            yesText: "Delete",
+            cancelText: "Cancel");
+
+        if (confirm == true)
+        {
+            DbContext.PdfTemplates.Remove(template);
+            await DbContext.SaveChangesAsync();
+            Snackbar.Add($"Template '{template.Name}' deleted!", Severity.Success);
+            await LoadData();
+        }
+    }
+
+    private async Task EnsureSystemTemplatesExist()
+    {
+        var existingTypes = await DbContext.PdfTemplates
+            .Where(t => t.IsSystemTemplate)
+            .Select(t => t.TemplateType)
+            .ToListAsync();
+
+        var templatesToAdd = new List<PdfTemplate>();
+
+        if (!existingTypes.Contains("Quote"))
+        {
+            templatesToAdd.Add(new PdfTemplate
+            {
+                Name = "Standard Quote",
+                TemplateType = "Quote",
+                IsDefault = true,
+                IsSystemTemplate = true,
+                MarginTop = 0.4f,
+                MarginBottom = 0.5f,
+                MarginLeft = 0.5f,
+                MarginRight = 0.5f,
+                CompanyName = "BUCKINGHAM TOOL",
+                CompanyNameFontFamily = "Old English Text MT",
+                CompanyNameFontSize = 26,
+                Tagline = "Designers & Manufacturers",
+                Subtitle = "Tools ~ Gages ~ Jigs ~ Fixtures ~ Details ~ Special Machinery and Experimental ~ Prototypes",
+                TitleFontFamily = "Copperplate Gothic Bold",
+                TitleFontSize = 22,
+                BodyFontFamily = "Arial",
+                BodyFontSize = 10,
+                HeaderLineColor = "#F44336",
+                HeaderLineThickness = 3f,
+                FooterLineColor = "#000000",
+                FooterLineThickness = 2f,
+                TableHeaderBackground = "#E0E0E0",
+                FooterAddressLine1 = "11915 Market Street",
+                FooterAddressLine2 = "Livonia, MI 48150",
+                FooterPhone = "734-591-2333",
+                FooterFax = "734-591-9047",
+                ExwLocation = "BTC, Livonia, Michigan",
+                DefaultPaymentTerms = "NET 45 Days",
+                CreditCardNote = "Credit card Fee + 4%",
+                StpFileNote = "**Model file in .stp format required w/PO release**"
+            });
+        }
+
+        if (!existingTypes.Contains("PurchaseOrder"))
+        {
+            templatesToAdd.Add(new PdfTemplate
+            {
+                Name = "Blades Purchase Order",
+                TemplateType = "PurchaseOrder",
+                IsDefault = true,
+                IsSystemTemplate = true,
+                MarginTop = 0.5f,
+                MarginBottom = 0.4f,
+                MarginLeft = 0.6f,
+                MarginRight = 0.6f,
+                CompanyName = "BUCKINGHAM TOOL",
+                CompanyNameFontFamily = "Old English Text MT",
+                CompanyNameFontSize = 24,
+                Tagline = "Designers & Manufacturers",
+                Subtitle = "Tools ~ Gages ~ Jigs ~ Fixtures ~ Details ~ Special Machinery and Experimental ~ Prototypes",
+                TitleFontFamily = "Copperplate Gothic Bold",
+                TitleFontSize = 20,
+                BodyFontFamily = "Arial",
+                BodyFontSize = 10,
+                HeaderLineColor = "#F44336",
+                HeaderLineThickness = 2f,
+                FooterLineColor = "#000000",
+                FooterLineThickness = 1.5f,
+                TableHeaderBackground = "#E0E0E0",
+                FooterAddressLine1 = "11915 Market Street",
+                FooterAddressLine2 = "Livonia, MI 48150",
+                FooterPhone = "734-591-2333",
+                FooterFax = "734-591-9047",
+                ExwLocation = "BTC, Livonia, Michigan",
+                DefaultPaymentTerms = "Net 30"
+            });
+        }
+
+        if (!existingTypes.Contains("SbsmOrder"))
+        {
+            templatesToAdd.Add(new PdfTemplate
+            {
+                Name = "SBSM Order Sheet",
+                TemplateType = "SbsmOrder",
+                IsDefault = true,
+                IsSystemTemplate = true,
+                MarginTop = 0.5f,
+                MarginBottom = 0.5f,
+                MarginLeft = 0.75f,
+                MarginRight = 0.75f,
+                CompanyName = "Buckingham Tool",
+                CompanyNameFontFamily = "Arial",
+                CompanyNameFontSize = 11,
+                Tagline = null,
+                Subtitle = null,
+                TitleFontFamily = "Arial",
+                TitleFontSize = 12,
+                BodyFontFamily = "Arial",
+                BodyFontSize = 11,
+                HeaderLineColor = "#000000",
+                HeaderLineThickness = 1f,
+                FooterLineColor = "#000000",
+                FooterLineThickness = 1f,
+                TableHeaderBackground = "#E0E0E0",
+                FooterAddressLine1 = "11915 Market St",
+                FooterAddressLine2 = "Livonia, MI 48150",
+                FooterPhone = "734-591-2333",
+                FooterFax = "",
+                ExwLocation = "",
+                DefaultPaymentTerms = ""
+            });
+        }
+
+        if (templatesToAdd.Any())
+        {
+            DbContext.PdfTemplates.AddRange(templatesToAdd);
+            await DbContext.SaveChangesAsync();
+        }
+    }
+
+    private PdfTemplate ClonePdfTemplate(PdfTemplate source)
+    {
+        return new PdfTemplate
+        {
+            Name = source.Name,
+            TemplateType = source.TemplateType,
+            IsDefault = source.IsDefault,
+            IsSystemTemplate = false,
+            MarginTop = source.MarginTop,
+            MarginBottom = source.MarginBottom,
+            MarginLeft = source.MarginLeft,
+            MarginRight = source.MarginRight,
+            CompanyName = source.CompanyName,
+            CompanyNameFontFamily = source.CompanyNameFontFamily,
+            CompanyNameFontSize = source.CompanyNameFontSize,
+            Tagline = source.Tagline,
+            Subtitle = source.Subtitle,
+            TitleFontFamily = source.TitleFontFamily,
+            TitleFontSize = source.TitleFontSize,
+            BodyFontFamily = source.BodyFontFamily,
+            BodyFontSize = source.BodyFontSize,
+            HeaderLineColor = source.HeaderLineColor,
+            HeaderLineThickness = source.HeaderLineThickness,
+            FooterLineColor = source.FooterLineColor,
+            FooterLineThickness = source.FooterLineThickness,
+            TableHeaderBackground = source.TableHeaderBackground,
+            FooterAddressLine1 = source.FooterAddressLine1,
+            FooterAddressLine2 = source.FooterAddressLine2,
+            FooterPhone = source.FooterPhone,
+            FooterFax = source.FooterFax,
+            FooterWebsite = source.FooterWebsite,
+            FooterEmail = source.FooterEmail,
+            ExwLocation = source.ExwLocation,
+            DefaultPaymentTerms = source.DefaultPaymentTerms,
+            CreditCardNote = source.CreditCardNote,
+            StpFileNote = source.StpFileNote,
+            ExtendedProperties = source.ExtendedProperties
+        };
+    }
+}
